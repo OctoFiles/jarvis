@@ -834,7 +834,7 @@ class ToolRegistry:
                 "Spielt eine lokale Musikdatei (MP3/WAV) auf dem PC ueber QMediaPlayer ab."
             ),
             parameters={
-                "path": {"type": "string", "description": "Pfad zur Musikdatei, z.B. 'C:\\\\Users\\\\Docto\\\\Music\\\\song.mp3'."},
+                "path": {"type": "string", "description": "Pfad zur Musikdatei, z.B. 'C:\\\\Users\\\\Benutzer\\\\Music\\\\song.mp3'."},
             },
             required=["path"],
             func=media.play_local_music,

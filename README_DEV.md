@@ -23,7 +23,7 @@ python main.py
 ```
 oder einfach `run_jarvis.bat` doppelklicken.
 - Beim **ersten Start** lädt Jarvis automatisch das Whisper-Spracherkennungs-Modell (Internet).
-- Stimme (Piper) und Wake-Word sind bereits in `JarvisData/models/` enthalten.
+- Stimme (Piper) und Wake-Word werden bei Bedarf automatisch heruntergeladen; vorhandene Dateien unter `JarvisData/models/` werden genutzt.
 - Alle Daten (Gedächtnis, Logs, Screenshots) liegen in `JarvisData/` neben dem Projekt.
 
 > Du kannst den Datenordner auch überschreiben: `set JARVIS_ROOT=PFAD` vor dem Start.
@@ -31,10 +31,10 @@ oder einfach `run_jarvis.bat` doppelklicken.
 ## 4. Eigenständige .exe bauen
 `build_exe.bat` doppelklicken (braucht PyInstaller – ist in `requirements.txt`).
 Hinweis: Die EXE nutzt die GPU-Spracherkennung nur, wenn die `nvidia-*-cu12`-DLLs
-mit ins Bundle wandern (in `Jarvis.spec` über `collect_all('nvidia')` ergänzen) - ohne sie
-fällt Jarvis in der EXE automatisch auf die CPU zurück.
+mit ins Bundle wandern. `Jarvis.spec` sammelt sie automatisch ein, sofern die
+Pakete installiert sind; ohne sie fällt Jarvis in der EXE auf die CPU zurück.
 Ergebnis: Ordner `dist\Jarvis\` mit fensterloser `Jarvis.exe` + eingebauten Modellen.
-Die Modelle werden automatisch aus `JarvisData\models` (oder dem bisherigen lokalen Pfad) kopiert.
+Die Modelle werden automatisch aus `JarvisData\models` kopiert.
 
 ## 5. Tempo / Latenz
 Die Wartezeit bis zur Antwort entsteht an drei Stellen. Alle drei sind einstellbar:

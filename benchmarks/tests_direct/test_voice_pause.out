@@ -1,7 +1,0 @@
-  OK    test_short_pause_is_bridged
-  OK    test_long_pause_ends_capture
-  OK    test_barge_in_starts_with_empty_queue
-  OK    test_pause_tolerance_from_settings
-  OK    test_whisper_barge_in_needs_real_speech
-  OK    test_single_word_hallucination_is_ignored
-alle Tests bestanden

@@ -25,12 +25,8 @@ def _resolve_root() -> str:
     # Als .exe (PyInstaller): portabel neben der .exe.
     if getattr(sys, "frozen", False):
         return os.path.join(os.path.dirname(sys.executable), "JarvisData")
-    # Dev: portabel neben dem Projekt, ausser der alte lokale Pfad hat
-    # wirklich eine Config (Daten dort liegen lassen - nie still umziehen).
+    # Dev: portabel neben dem Projekt.
     project = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    old = r"F:\ki\opencode projekts\jarvis-app\jarvis"
-    if os.path.isfile(os.path.join(old, "data", "config.json")):
-        return old
     return os.path.join(project, "JarvisData")
 
 
@@ -94,8 +90,12 @@ def kokoro_dir() -> str:
     return path
 
 
-# Medal-Aufnahmen (Clips/Thumbnails) auf der zweiten Festplatte.
-MEDAL_ROOT = r"E:\Medal"
+# Medal-Aufnahmen (Clips/Thumbnails). Standard ist ein Unterordner von
+# JarvisData; wer die Clips woanders liegen hat, setzt JARVIS_MEDAL_ROOT.
+MEDAL_ROOT = (
+    os.environ.get("JARVIS_MEDAL_ROOT", "").strip()
+    or os.path.join(JARVIS_ROOT, "Medal")
+)
 
 
 def medal_clips_dir() -> str:
@@ -107,7 +107,7 @@ def medal_thumbnails_dir() -> str:
 
 
 def medal_available() -> bool:
-    """True, wenn der Medal-Ordner existiert (Laufwerk E: eingebunden)."""
+    """True, wenn der konfigurierte Medal-Ordner existiert."""
     return os.path.isdir(MEDAL_ROOT)
 
 

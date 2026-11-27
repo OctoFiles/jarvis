@@ -1,3 +1,0 @@
-ALL PERMISSION TESTS OK - enforcement: unknown->deny(T>=2), gui ok(T2)/confirm-only(T3), remote default deny(T2,T3), raised cap web T2 only with explicit per-action confirmation, source inheritance closes preset bypass
-ALL AUDIT/VERIFY TESTS OK - actions.log JSONL: started/ok/failed/denied, redaction, verify-hook, rotation
-ALL SCREEN-VERIFY TESTS OK - opt-in open_app/type_text, states ok/fehler/nicht_erkennbar/nicht_verifizierbar, bounded retries

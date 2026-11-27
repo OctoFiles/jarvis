@@ -17,7 +17,10 @@ except ImportError:
     print("Run: pip install ctransformers")
     sys.exit(1)
 
-MODELS_DIR = r"F:\ki\opencode projekts\jarvis-app\Models"
+MODELS_DIR = os.environ.get(
+    "JARVIS_MODELS_DIR",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "Models"),
+)
 PREFERRED_MODEL = "Qwen2.5-7B-Instruct-Q4_K_M.gguf"
 
 llm: Optional[AutoModelForCausalLM] = None

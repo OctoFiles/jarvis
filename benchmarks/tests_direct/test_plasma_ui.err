@@ -1,8 +1,0 @@
-2026-11-18 11:06:58,425 [INFO] jarvis: Schnellmenue geoeffnet (5 Aktionen)
-2026-11-18 11:06:58,726 [INFO] jarvis: Schnellmenue geoeffnet (5 Aktionen)
-2026-11-18 11:06:59,668 [INFO] jarvis: Schnellmenue geoeffnet (5 Aktionen)
-Traceback (most recent call last):
-  File "D:\ki\opencode projekts\jarvis-app\jarvis-app\tests\test_plasma_ui.py", line 121, in <module>
-    assert not trace.isVisible(), "Denkprozess startet verborgen"
-           ^^^^^^^^^^^^^^^^^^^^^
-AssertionError: Denkprozess startet verborgen

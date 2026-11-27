@@ -1,8 +1,0 @@
-OK  1) jarvis.gui laedt lazy (kein schwerer Graph beim Import)
-OK  1b) __getattr__ laedt beim Zugriff nach und wirft sonst AttributeError
-OK  2) CuePlayer cachet Toene (29150 Bytes, 1x berechnet)
-OK  3) _confirm_playing ohne processEvents(); ruft auf: ['0', '1', '2', 'RuntimeError', 'TypeError', 'int', 'log', 'max']
-OK  4) HUD: QThread als Kind, Idle-Downscale, Neustart ohne Signalverlust
-OK  5) LMStudioClient: kein erzwungenes 1,5-s-Pacing, aber konfigurierbar
-
-FIX-REGRESSIONSTESTS OK

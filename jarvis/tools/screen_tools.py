@@ -182,7 +182,7 @@ def adjust_brightness(delta: int) -> Tuple[bool, str]:
 
 
 def take_screenshot() -> Tuple[bool, str]:
-    # Screenshots landen in E:\Medal\Thumbnails (Fallback: alter Ordner).
+    # Screenshots landen in den Medal-Thumbnails (Fallback: Screenshot-Ordner).
     from jarvis.config.settings import medal_thumbnails_dir
     folder = screenshots_dir()
     try:
@@ -258,7 +258,7 @@ def capture_for_vision(question: str = "") -> Tuple[bool, str]:
         path = os.path.join(
             screenshots_dir(), f"vision_{datetime.now():%Y%m%d_%H%M%S}.jpg"
         )
-        # Auch Vision-Screenshots gehoeren in E:\Medal\Thumbnails.
+        # Auch Vision-Screenshots gehoeren in die Medal-Thumbnails.
         try:
             from jarvis.config.settings import medal_thumbnails_dir
             os.makedirs(medal_thumbnails_dir(), exist_ok=True)

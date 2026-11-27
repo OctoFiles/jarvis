@@ -20,9 +20,9 @@ if not errorlevel 1 (
     timeout /t 2 >nul
 )
 
-REM Modelle: lokal neben dem Projekt bevorzugen, sonst der fruehere F:-Pfad.
+REM Modelle: aus JarvisData\models neben dem Projekt.
 set "MODELS=%~dp0JarvisData\models"
-if not exist "%MODELS%" set "MODELS=%~dp0..\jarvis\models"
+if not exist "%MODELS%" mkdir "%MODELS%"
 
 REM openWakeWord laedt seine ONNX-Modelle erst beim ersten Start nach. Ohne
 REM sie scheitert der Wake-Word-Standby in der EXE (NO_SUCHFILE), sobald kein

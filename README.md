@@ -1,12 +1,15 @@
 # Jarvis – Lokaler KI-Assistent für Windows 🎙️🧠🛠️🔊
 
+[![GitHub Release](https://img.shields.io/github/v/release/OctoFiles/jarvis?label=Release)](https://github.com/OctoFiles/jarvis/releases)
+
 Jarvis ist eine **kostenlose, lokale** Windows-Desktop-App, die deinen PC per
-Sprache und Text steuert. Es werden **keine kostenpflichtigen Cloud-APIs**
-verwendet und **kein API-Key benötigt**:
+Sprache und Text steuert. Im Auslieferungszustand ist **kein API-Key enthalten**;
+Jarvis läuft standardmäßig lokal. Für den optionalen Cloud-/API-Modus trägt
+jeder Nutzer seinen eigenen Key in den Einstellungen ein:
 
 | Aufgabe | Technologie (lokal & kostenlos) |
 |---|---|
-| Sprachmodell (KI) | **LM Studio** über OpenAI-kompatible API (`http://localhost:1234/v1`) |
+| Sprachmodell (KI) | **LM Studio** über OpenAI-kompatible API (`http://localhost:1234/v1`); optional Cloud-API mit eigenem Key |
 | GUI | Python + **PySide6** (dunkles, modernes Design) |
 | Sprache → Text (STT) | **faster-whisper** |
 | Text → Sprache (TTS) | **Edge TTS** (Conrad/Florian, sehr natürlich), **Piper** (neuronale Stimmen, offline), **Kokoro** (deutsche Stimme „Martin", offline) – Fallback: Windows-SAPI via **pyttsx3** |
@@ -16,7 +19,7 @@ verwendet und **kein API-Key benötigt**:
 
 > **Neuronale Stimme statt Roboterstimme:** Standardmäßig spricht Jarvis mit
 > **Piper** (Stimme *de_DE Thorsten medium*, ~60 MB, wird beim ersten Vorlesen
-> automatisch nach `%APPDATA%\Jarvis\piper` heruntergeladen). Die Stimme klingt
+> automatisch nach `JarvisData\models\piper` heruntergeladen). Die Stimme klingt
 > natürlich und läuft komplett offline. Alternativ kann in den Einstellungen die
 > klassische **Windows-SAPI-Stimme** (z. B. „Hedda“/„Katja“) gewählt werden.
 > Lautstärke, Geschwindigkeit und SAPI-Stimme sind in den Einstellungen änderbar;
@@ -301,6 +304,9 @@ Den ganzen Ordner `dist\Jarvis` weitergeben/kopieren (nicht nur die EXE).
 Für Desktop/Autostart eine Verknüpfung zur EXE anlegen oder in Jarvis unter
 **⚙ Einstellungen → Autostart** aktivieren.
 
+> Fertige Windows-Builds werden bei jedem Push auf `main` automatisch als
+> GitHub-Release erzeugt: <https://github.com/OctoFiles/jarvis/releases>.
+
 ---
 
 ## Konfiguration
@@ -308,15 +314,26 @@ Für Desktop/Autostart eine Verknüpfung zur EXE anlegen oder in Jarvis unter
 Alle Einstellungen liegen lokal unter:
 
 ```
-%APPDATA%\Jarvis\config.json
+JarvisData\data\config.json
 ```
+
+Der Ordner liegt standardmäßig neben `main.py` bzw. neben der EXE und lässt
+sich mit `JARVIS_ROOT` überschreiben.
 
 (u. a. LM-Studio-URL, Port, Modellname, Temperatur, Max-Tokens, Whisper-Modell,
 TTS-Engine/Lautstärke/-Tempo/-Stimme, Piper-Stimme, OCR-Sprache, Mikrofon,
 Autostart, Bestätigungen, Wake Word + Bestätigungs-Sound).
-Logs: `%APPDATA%\Jarvis\logs\jarvis.log`,
-Screenshots: `%APPDATA%\Jarvis\screenshots`, Piper-Stimme: `%APPDATA%\Jarvis\piper`.
+Logs: `JarvisData\logs\jarvis.log`,
+Screenshots: `JarvisData\Medal\Thumbnails` (mit `JARVIS_MEDAL_ROOT` änderbar),
+Piper-Stimme: `JarvisData\models\piper`.
 Es wird **keine Cloud-Datenbank** verwendet; nichts verlässt deinen Rechner.
+
+### Cloud-API-Key
+
+Im Repository ist **kein API-Key** gespeichert. Wer den optionalen Cloud-Modus
+nutzt, öffnet **⚙ Einstellungen → Cloud-API-Key** und trägt seinen eigenen Key
+ein. Er wird nur lokal in `JarvisData\data\config.json` gespeichert;
+`JarvisData/` ist per `.gitignore` vom Repository ausgeschlossen.
 
 ### Eigener „Ja Sir“-Sound
 
@@ -486,7 +503,8 @@ python -m tests.test_dynamic_bar
 - Riskante Aktionen (`close_app`, Skript-/Systempfade öffnen) fragen vorher nach.
 - Keine Tools zum Löschen, Deinstallieren, Passwörter auslesen oder Ändern von
   Systemeinstellungen. Kritische Windows-Prozesse können nicht beendet werden.
-- Alles läuft lokal; es gibt keine Telemetrie und keinen API-Key.
+- Alles läuft lokal; es gibt keine Telemetrie. Ein API-Key ist im
+  Auslieferungszustand nicht enthalten.
 
 ## Fehlerbehebung
 

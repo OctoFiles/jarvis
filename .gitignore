@@ -36,10 +36,25 @@ tools/llama/
 tools/llama-cpu/
 tools/llama-cpu.zip
 
-# Interne Backups und Audit-Sicherungen
+# Interne Backups, Audit- und Entwicklungsdateien
 job11_backups/
 job9_backups/
 job_tts_backup_*/
+benchmarks/
+FREEBUFF_*.md
+JOB_*.md
+JARVIS_AUDIT.md
+JARVIS_LOKAL_ODER_CLOUD.txt
+SO_STARTEST_DU*.txt
+PROGRESS.md
+ROADMAP.md
+
+# Maschinenspezifische Setup-Helfer
+Autologin_einrichten.ps1
+Autologin_einrichten.vbs
+Autologin_entfernen.vbs
+WOL_einrichten.ps1
+WOL_einrichten.vbs
 
 # Windows / IDE
 Thumbs.db

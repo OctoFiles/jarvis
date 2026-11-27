@@ -1,7 +1,0 @@
-Public-Mode OK: Ohne Passwort erreichbar
-Auth-Check OK: /, /static/*, /api/* unautorisierte -> 401
-Token-Check OK: Ungueltiges Token -> 401
-Health-Meldung OK: minimale Payload, keine Secrets
-Auth durchgelaufen: /, /static, /api/events, /api/send (leer->400)
-Brute-Force OK: nach 5 Fehlversuchen -> 429
-ALL WEB BRIDGE AUTH TESTS OK - routes protected, health minimal, tokens valid

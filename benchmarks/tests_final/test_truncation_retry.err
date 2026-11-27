@@ -1,5 +1,0 @@
-2026-11-18 11:34:06,122 [WARNING] jarvis: Unvollstaendiger Tool-Aufruf (142 Zeichen) - Aufteilung anfordern.
-2026-11-18 11:34:06,139 [INFO] jarvis: Modell fordert Tool 'write_file' an: {'path': '_truncation_test.html', 'content': '<h1>Hallo</h1>'}
-2026-11-18 11:34:06,254 [INFO] jarvis: Tool 'write_file' -> OK
-2026-11-18 11:34:06,264 [INFO] jarvis: Antwort in 0.14 s (Prompt 0 ms, LLM 0 ms, Tools 94 ms, 2 Schritt(e))
-2026-11-18 11:34:06,347 [INFO] jarvis: Gedaechtnis (st): 'Gespräch 2026-11-18 11:34:06.297' gespeichert

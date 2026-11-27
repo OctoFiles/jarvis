@@ -1,3 +1,0 @@
-2026-11-18 11:22:22,524 [INFO] jarvis: Tool 'copy_file' verweigert (Quelle='web', Stufe=2)
-2026-11-18 11:22:22,674 [INFO] jarvis: Tool 'move_to_recycle_bin' verweigert (Quelle='gui', Stufe=3)
-2026-11-18 11:22:26,918 [INFO] jarvis: Tool 'unzip_file' verweigert (Quelle='web', Stufe=2)
