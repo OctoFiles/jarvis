@@ -1,0 +1,91 @@
+{
+  "runs": 2,
+  "median": {
+    "to_window_shown_ms": 1216.75,
+    "process_total_ms": 6818.2,
+    "working_set_rss": 140.3,
+    "private_bytes": 271.95,
+    "commit_vms": 271.95,
+    "threads": 17.0,
+    "handles": 549.0
+  },
+  "idle_cpu_percent_median": 7.0,
+  "all": [
+    {
+      "phases_ms": {
+        "import_pyside6_ms": 159.6,
+        "import_main_window_ms": 841.8,
+        "qapplication_ms": 11.7,
+        "main_window_ctor_ms": 201.6,
+        "show_ms": 18.6,
+        "first_events_ms": 508.9
+      },
+      "to_window_shown_ms": 1233.2,
+      "process_total_ms": 6836.2,
+      "memory_mb": {
+        "working_set_rss": 139.7,
+        "private_bytes": 271.0,
+        "commit_vms": 271.0,
+        "uss": 96.8
+      },
+      "threads": 17,
+      "handles": 549,
+      "idle": {
+        "seconds": 5.01,
+        "cpu_seconds": 0.312,
+        "process_cpu_percent": 6.2
+      },
+      "heavy_after_import": [
+        "numpy",
+        "PIL",
+        "psutil"
+      ],
+      "heavy_after_start": [
+        "httpx",
+        "numpy",
+        "PIL",
+        "psutil"
+      ],
+      "qt_platform": "offscreen",
+      "jarvis_root": "C:\\Users\\Docto\\AppData\\Local\\Temp\\jarvis_bench_gy5b0_05"
+    },
+    {
+      "phases_ms": {
+        "import_pyside6_ms": 152.6,
+        "import_main_window_ms": 821.1,
+        "qapplication_ms": 9.8,
+        "main_window_ctor_ms": 199.1,
+        "show_ms": 17.7,
+        "first_events_ms": 509.5
+      },
+      "to_window_shown_ms": 1200.3,
+      "process_total_ms": 6800.2,
+      "memory_mb": {
+        "working_set_rss": 140.9,
+        "private_bytes": 272.9,
+        "commit_vms": 272.9,
+        "uss": 98.0
+      },
+      "threads": 17,
+      "handles": 549,
+      "idle": {
+        "seconds": 5.01,
+        "cpu_seconds": 0.391,
+        "process_cpu_percent": 7.8
+      },
+      "heavy_after_import": [
+        "numpy",
+        "PIL",
+        "psutil"
+      ],
+      "heavy_after_start": [
+        "httpx",
+        "numpy",
+        "PIL",
+        "psutil"
+      ],
+      "qt_platform": "offscreen",
+      "jarvis_root": "C:\\Users\\Docto\\AppData\\Local\\Temp\\jarvis_bench_bvm7x3gh"
+    }
+  ]
+}

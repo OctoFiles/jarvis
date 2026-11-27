@@ -1,0 +1,35 @@
+Getipptes 'stopp' waehrend der Verarbeitung:
+  OK   Agent abgebrochen
+  OK   nichts ans Modell geschickt
+  OK   Fastpath-Flag zurueck
+  OK   Senden wieder aktiv
+  OK   Antwort-Fenster zu
+  OK   Mikrofon freigegeben
+  OK   Ausgabe-Flag zurueck
+
+'stopp' ohne laufende Aktion:
+  OK   geht als normale Frage durch
+
+Steuertaeste:
+  OK   Agent abgebrochen
+  OK   Fastpath-Flag zurueck
+  OK   Senden wieder aktiv
+
+Befehlsvarianten:
+  OK   'stop'
+  OK   'halt'
+  OK   'abbrechen'
+  OK   'sei still'
+  OK   'hör auf'
+  OK   'Stopp!'
+  OK   '  stopp  '
+
+Keine Fehltreffer:
+  OK   'stopf das Video an' bleibt Frage
+  OK   'halte den Termin fest' bleibt Frage
+  OK   'wie lautet die Antwort' bleibt Frage
+  OK   'stopp das Video' bleibt Frage
+  OK   'abbrechen wir das' bleibt Frage
+  OK   normaler Satz geht ans Modell
+
+OK: Stopp verhaelt sich wie erwartet.

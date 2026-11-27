@@ -1,0 +1,6 @@
+2026-11-18 11:32:04,135 [INFO] jarvis: Direkt-Tool 'search_files' -> OK
+2026-11-18 11:32:04,191 [INFO] jarvis: Antwort in 0.58 s (Prompt 0 ms, LLM 0 ms, Tools 531 ms, 0 Schritt(e))
+2026-11-18 11:32:04,367 [INFO] jarvis: Gedaechtnis (st): 'Gespräch 2026-11-18 11:32:04.248' gespeichert
+2026-11-18 11:32:04,592 [INFO] jarvis: Direkt-Tool 'calculate' -> OK
+2026-11-18 11:32:04,617 [INFO] jarvis: Antwort in 0.20 s (Prompt 0 ms, LLM 0 ms, Tools 171 ms, 0 Schritt(e))
+2026-11-18 11:32:04,674 [INFO] jarvis: Gedaechtnis (st): 'Gespräch 2026-11-18 11:32:04.674' gespeichert

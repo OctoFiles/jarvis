@@ -1,0 +1,31 @@
+Jarvis - Quellcode-Version (so startest du sie)
+===============================================
+
+In diesem Ordner liegt der komplette Python-Quellcode von Jarvis, nicht die
+fertige Jarvis.exe. Du brauchst deshalb einmalig Python.
+
+1. Python installieren
+   https://www.python.org/downloads/windows/  ->  Python 3.11 oder neuer (64-bit)
+   Wichtig: im Installer "Add python.exe to PATH" anhaken.
+
+2. LM Studio installieren (das "Gehirn" von Jarvis)
+   https://lmstudio.ai  ->  ein Modell laden (z. B. Llama 3.1 8B Instruct, Q4)
+   ->  Tab "Local Server"  ->  "Start Server" (http://localhost:1234)
+
+3. Jarvis einrichten und starten
+   Doppelklick auf  setup_und_start.bat
+   Beim ersten Mal werden alle Pakete installiert (dauert einige Minuten),
+   danach startet Jarvis automatisch. Spaeter reicht  run_jarvis.bat.
+
+4. Bedienung
+   - "Hey Jarvis" sagen (Sprachsteuerung einmal starten) oder unten eintippen.
+   - Mini-Widget: Klick auf das Jarvis-Symbol im Infobereich der Taskleiste.
+   - Einstellungen: Zahnrad in der Oberflaeche (Stimme, Grenzwerte, Wake Word ...).
+
+Hinweise
+- Deine Daten (Verlauf, Gedaechtnis, Logs) landen im Ordner JarvisData, der beim
+  ersten Start neben dem Quellcode angelegt wird. Nichts davon ist hier enthalten.
+- Beim ersten Start laedt Jarvis einmalig das Whisper-Modell fuer die
+  Spracherkennung herunter.
+- Steht "offline": LM Studio oeffnen und den lokalen Server starten.
+- Ausfuehrliche Infos: README.md (Bedienung) und README_DEV.md (Technik).

@@ -1,0 +1,17 @@
+Workspace: D:\ki\opencode projekts\jarvis-app\jarvis-app\JarvisData\workspace
+COPY OK
+COPY-Overwrite abgewiesen OK
+COPY-Sicherheit OK
+RENAME OK (Overwrite abgewiesen)
+TIER/POLICY OK
+REMOTE-COPY verweigert OK
+RECYCLE BIN POLICY OK
+RECYCLE BIN OK
+ZIP OK: ZIP erstellt: 'jarvis_backup_20261118_112222.zip' mit 2 Dateien (246 Bytes).
+UNZIP OK: Inhalt von 'job5_unpack\job5_z1.txt':
+Inhalt Eins.
+BINARY INFO OK
+SUCHBERICHT OK
+ZIP/DUPLICATES OK
+BINARY REGISTRY OK
+FILE ADMIN TOOLS TEST OK

@@ -1,0 +1,5 @@
+Traceback (most recent call last):
+  File "D:\ki\opencode projekts\jarvis-app\jarvis-app\tests\test_wake_word.py", line 77, in <module>
+    assert loaded.ack_sound_path == sound_path
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError

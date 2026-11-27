@@ -1,0 +1,8 @@
+
+============================== warnings summary ===============================
+venv\Lib\site-packages\_pytest\cacheprovider.py:487
+  D:\ki\opencode projekts\jarvis-app\jarvis-app\venv\Lib\site-packages\_pytest\cacheprovider.py:487: PytestCacheWarning: could not create cache path D:\ki\opencode projekts\jarvis-app\jarvis-app\.pytest_cache\v\cache\nodeids: [WinError 5] Zugriff verweigert: 'D:\\ki\\opencode projekts\\jarvis-app\\jarvis-app\\.pytest_cache\\v\\cache'
+    config.cache.set("cache/nodeids", sorted(str(n) for n in self.cached_nodeids))
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+1 warning in 2.23s

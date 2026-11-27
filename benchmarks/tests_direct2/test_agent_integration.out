@@ -1,0 +1,4 @@
+TOOLS: [('get_active_window', True), ('close_app', False), ('close_window', False)]
+REPLIES: ['Das aktive Fenster wurde ermittelt.', "Kein sichtbares Fenster mit 'nichtlaufendes-testpr"]
+ERRORS: []
+AGENT INTEGRATION TEST OK

@@ -1,0 +1,9 @@
+2026-11-18 11:07:39,865 [ERROR] jarvis: Web-Bridge konnte nicht gestartet werden: '_FakeAgent' object has no attribute 'add_confirmation_provider'
+Traceback (most recent call last):
+  File "D:\ki\opencode projekts\jarvis-app\jarvis-app\jarvis\gui\main_window.py", line 299, in _start_web_bridge
+    self.webbridge.start()
+  File "D:\ki\opencode projekts\jarvis-app\jarvis-app\jarvis\bridge\web_bridge.py", line 230, in start
+    self.agent.add_confirmation_provider(self._confirmation_provider)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: '_FakeAgent' object has no attribute 'add_confirmation_provider'
+2026-11-18 11:07:40,308 [INFO] jarvis: LLM-Verbindung: HTTP/1.1 (HTTP/2 aktiv)

@@ -1,0 +1,16 @@
+2026-11-18 11:31:56,910 [INFO] jarvis: LLM-Verbindung: HTTP/1.0 (HTTP/2 aktiv)
+2026-11-18 11:31:57,075 [INFO] jarvis: LLM-Streaming-Anfrage (2 Nachrichten)
+2026-11-18 11:31:57,126 [INFO] jarvis: Modell fordert Tool 'get_active_window' an: {}
+2026-11-18 11:31:57,432 [INFO] jarvis: Tool 'get_active_window' -> OK
+2026-11-18 11:31:57,457 [INFO] jarvis: LLM-Streaming-Anfrage (4 Nachrichten)
+2026-11-18 11:31:57,517 [INFO] jarvis: Antwort in 0.53 s (Prompt 94 ms, LLM 109 ms, Tools 250 ms, 1 Schritt(e))
+2026-11-18 11:31:57,674 [INFO] jarvis: Gedaechtnis (st): 'Gespräch 2026-11-18 11:31:57.565' gespeichert
+2026-11-18 11:31:57,744 [INFO] jarvis: LLM-Streaming-Anfrage (6 Nachrichten)
+2026-11-18 11:31:57,793 [INFO] jarvis: Modell fordert Tool 'close_app' an: {'name': 'nichtlaufendes-testprogramm-xyz'}
+2026-11-18 11:31:57,805 [INFO] jarvis: Bestaetigung angefordert fuer Tool 'close_app'
+2026-11-18 11:31:57,903 [INFO] jarvis: Bestaetigung 'close_app': True
+2026-11-18 11:31:58,124 [INFO] jarvis: Tool 'close_app' -> FEHLER
+2026-11-18 11:31:58,124 [INFO] jarvis: LLM-Streaming-Anfrage (8 Nachrichten)
+2026-11-18 11:31:58,326 [INFO] jarvis: Fallback-Tool 'close_window' -> FEHLER
+2026-11-18 11:31:58,327 [INFO] jarvis: Antwort in 0.58 s (Prompt 0 ms, LLM 47 ms, Tools 219 ms, 1 Schritt(e))
+2026-11-18 11:31:58,328 [INFO] jarvis: Gedaechtnis (st): 'Gespräch 2026-11-18 11:31:58.328' gespeichert

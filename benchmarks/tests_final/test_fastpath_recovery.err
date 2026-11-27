@@ -1,0 +1,4 @@
+2026-11-18 11:32:13,326 [INFO] jarvis: Preset 'test': 1 Schritte
+2026-11-18 11:32:13,520 [INFO] jarvis: Preset 'test': 1 Schritte
+2026-11-18 11:32:13,526 [INFO] jarvis: Web-Bridge gestartet auf Port 8537
+2026-11-18 11:32:13,580 [INFO] jarvis: CUDA-Bibliotheken registriert: D:\ki\opencode projekts\jarvis-app\jarvis-app\venv\Lib\site-packages\nvidia

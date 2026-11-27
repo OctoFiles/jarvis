@@ -1,0 +1,4 @@
+2026-11-18 11:22:44,071 [INFO] jarvis: Parallel ausgefuehrt: langsam_a, langsam_b, langsam_c in 0.36 s
+2026-11-18 11:22:44,310 [INFO] jarvis: Parallel ausgefuehrt: open_app, volume_set in 0.20 s
+2026-11-18 11:22:44,329 [INFO] jarvis: Antwort in 0.22 s (Prompt 0 ms, LLM 0 ms, Tools 219 ms, 1 Schritt(e))
+2026-11-18 11:22:44,394 [INFO] jarvis: Gedaechtnis (st): 'Gespräch 2026-11-18 11:22:44.353' gespeichert

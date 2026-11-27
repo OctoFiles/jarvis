@@ -1,0 +1,31 @@
+Workspace: D:\ki\opencode projekts\jarvis-app\jarvis-app\JarvisData\workspace
+write OK
+read OK
+append OK
+Unterordner/JSON/PY OK
+Pfad-Schutz OK: Zugriff verweigert: '../secrets.txt' liegt ausserhalb der er
+Endungs-Schutz OK
+Absolut-Pfad-Schutz OK
+list OK: 23 Dateien in D:\ki\opencode projekts\jarvis-app\jarvis-app\JarvisData\workspace (rekursiv):
+rekursiv OK: 1 Dateien in D:\ki\opencode projekts\jarvis-app\jarvis-app\JarvisData\workspace\projekte (rekursiv):
+Dateisuche OK: 1 Treffer fuer 'skript' (rekursiv in D:\ki\opencode projekts\jarvis-app\jarvis-app\JarvisData\workspace\projekte, 0.0 s):
+Inhaltssuche OK: 1 Treffer fuer 'print(1)' (rekursiv in D:\ki\opencode projekts\jarvis-app\jarvis-app\JarvisData\workspace\projekte, inkl. Inhalt, 0.0 s):
+Glob-Suche OK: 4 Treffer fuer '*.json' (rekursiv in workspace, Documents, Desktop, Downloads, Pictures, Music, Videos, 0.4 s):
+Endungs-Filter OK: 1 Treffer fuer 'skript' (rekursiv in D:\ki\opencode projekts\jarvis-app\jarvis-app\JarvisData\workspace\projekte, 0.0 s):
+Endungs-Filter-Nichttreffer OK
+Datums-Filter OK: 1 Treffer fuer 'test_note' (rekursiv in workspace, Documents, Desktop, Downloads, Pictures, Music, Videos, 0.4 s):
+Datums-Filter-Nichttreffer OK
+Groessen-Filter OK: Keine Datei gefunden fuer 'projekte' (durchsucht: workspace, Documents, Desktop, Downloads, Pictures, Music, Videos, rekursiv, 623 Dateien, 0.4 s).
+Ergebnislimit OK: 1 Treffer fuer 'skript' (rekursiv in D:\ki\opencode projekts\jarvis-app\jarvis-app\JarvisData\workspace\projekte, 0.0 s):
+Such-Gate gültig OK: 1 Treffer fuer 'skript' (rekursiv in D:\ki\opencode projekts\jarvis-app\jarvis-app\JarvisData\workspace\projekte, 0.0 s):
+Such-Gate seit OK: Such-Gate: Ungueltig: Datum 'since'='kein-datum' (ISO-Format erwartet, z.B. '2026-10-01').
+Such-Gate Parameter OK
+Such-Gate max_results-Grenzwert OK
+Such-Gate Pfad OK: Zugriff verweigert: '../secrets.txt' liegt ausserhalb der erlaubten Ordner (Arbeitsordner, Dokumente, Desktop, Downloads, Bilder, Musik, Videos). Das ist keine fehlende Systemberechtigung - bitte einen dieser Ordner nennen.
+Such-Gate Suchbericht OK
+Dokumente-Schreibzugriff OK: Datei '_jarvis_probe_delete_me.html' erstellt (14 Bytes) in C:\Users\Docto\Documents.
+Dateiname-Suche OK: C:\Users\Docto\Documents\_jarvis_probe_delete_me.html
+Dokumente-Aufraeumen OK
+Systempfad-Schutz OK
+Registry OK: ['list_files', 'search_files', 'read_file', 'write_file', 'append_file', 'move_file', 'delete_file', 'copy_file', 'rename_file', 'zip_files', 'unzip_file']
+FILE TOOLS TEST OK

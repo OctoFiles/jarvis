@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+.pytest_cache/
+.venv/
+venv/
+env/
+*.egg-info/
+
+# Build-Artefakte
+build/
+dist/
+build_logs/
+build_log.txt
+*.log
+
+# Lokale Benutzerdaten, Konfiguration und Geheimnisse
+JarvisData/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+credentials*.json
+config.local.json
+
+# Modelle und lokal heruntergeladene Stimmen
+Models/
+*.gguf
+piper/
+
+# Lokale llama.cpp-Laufzeit (zu groß für Git; separat bereitstellen)
+tools/llama/
+tools/llama-cpu/
+tools/llama-cpu.zip
+
+# Interne Backups und Audit-Sicherungen
+job11_backups/
+job9_backups/
+job_tts_backup_*/
+
+# Windows / IDE
+Thumbs.db
+Desktop.ini
+*.lnk
+.vscode/
+.idea/
+.DS_Store

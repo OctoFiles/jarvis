@@ -1,0 +1,8 @@
+2026-11-18 11:32:52,223 [INFO] jarvis: Ressourcen-Hinweis: Warnung: Arbeitsspeicher bei 95 Prozent.
+2026-11-18 11:32:52,298 [INFO] jarvis: CUDA-Bibliotheken registriert: D:\ki\opencode projekts\jarvis-app\jarvis-app\venv\Lib\site-packages\nvidia
+2026-11-18 11:32:52,338 [INFO] jarvis: Web-Bridge gestartet auf Port 8537
+WARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:8537
+ * Running on http://192.168.178.58:8537
+Press CTRL+C to quit

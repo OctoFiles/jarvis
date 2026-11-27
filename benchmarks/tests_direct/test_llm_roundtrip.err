@@ -1,0 +1,9 @@
+2026-11-18 11:06:37,373 [INFO] jarvis: LLM-Anfrage (1 Nachrichten)
+2026-11-18 11:06:38,009 [INFO] jarvis: LLM-Verbindung: HTTP/1.0 (HTTP/2 aktiv)
+2026-11-18 11:06:38,042 [INFO] jarvis: LLM-Anfrage (1 Nachrichten)
+2026-11-18 11:06:40,074 [INFO] jarvis: LLM-Anfrage (1 Nachrichten)
+2026-11-18 11:06:40,095 [INFO] jarvis: LLM-Anfrage (1 Nachrichten)
+2026-11-18 11:06:40,122 [WARNING] jarvis: Upstream-Fehler HTTP 500 ('testmodell') - Wiederholung in 1.5 s
+2026-11-18 11:06:41,645 [WARNING] jarvis: Upstream-Fehler HTTP 500 ('testmodell') - Wiederholung in 3.0 s
+2026-11-18 11:06:44,671 [WARNING] jarvis: Modell 'testmodell' temporärer Fehler HTTP 500 - nächstes Modell probieren.
+2026-11-18 11:06:44,694 [INFO] jarvis: LLM-Anfrage (1 Nachrichten)

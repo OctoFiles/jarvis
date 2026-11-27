@@ -1,0 +1,5 @@
+# Abhaengigkeiten fuer den Laptop-Satelliten (NICHT der Haupt-PC).
+# Der Laptop braucht kein PySide6, kein Whisper und kein LLM.
+websockets>=12.0
+sounddevice>=0.4.6
+numpy>=1.24

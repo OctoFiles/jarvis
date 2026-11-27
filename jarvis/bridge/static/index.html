@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0d1117">
+<title>Jarvis</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="manifest" href="/static/manifest.json">
+</head>
+<body>
+<div id="login" class="hidden">
+  <div class="login-card">
+    <div class="orb-logo"></div>
+    <h1>Jarvis</h1>
+    <input type="password" id="pw" placeholder="Passwort" autocomplete="current-password">
+    <button id="loginBtn">Verbinden</button>
+    <p id="loginErr" class="err"></p>
+  </div>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <div class="status-dot" id="statusDot"></div>
+    <span id="statusText">Verbinde ...</span>
+    <span class="spacer"></span>
+    <span class="model" id="modelName"></span>
+  </header>
+
+  <div id="thoughtBar" class="hidden">
+    <div class="thought-head">
+      <span class="thought-dot"></span>
+      <span class="thought-title">DENKPROZESS</span>
+      <span class="thought-hint" id="thoughtHint">tippen = anheften</span>
+    </div>
+    <div id="thoughtText"></div>
+  </div>
+
+  <div id="chat"></div>
+
+  <div id="screenPanel" class="hidden">
+    <div class="screen-head">
+      <span>PC-Bildschirm</span>
+      <button id="remoteBtn" title="Live-Steuerung ein/aus">&#129302;</button>
+      <button id="screenBig" title="GroSS anzeigen">&#9974;</button>
+      <button id="screenClose" title="Schließen">&#10005;</button>
+    </div>
+    <div id="screenGrip" title="Nach oben ziehen = groesser, antippen = 2x">
+      <span class="grip-dots">&#8942;&#8942;</span>
+      <span id="screenGripLabel">Zoom 1.0x</span>
+    </div>
+    <div id="screenWrap">
+      <img id="screenImg" alt="PC-Bildschirm">
+      <video id="screenVideo" autoplay playsinline muted></video>
+    </div>
+    <div id="remoteBar" class="hidden">
+      <button id="rbRight" title="Rechtsklick an der Cursor-Position">Rechts</button>
+      <button id="rbDbl" title="Doppelklick an der Cursor-Position">Doppel</button>
+      <button id="rbMode" title="Ziehen = Maus bewegen oder scrollen">Maus</button>
+      <button id="rbKeys" title="Tastatur oeffnen">Tastatur</button>
+    </div>
+    <div id="remoteKeys" class="hidden">
+      <input type="text" id="remoteInput" placeholder="Text auf den PC schreiben ..." autocomplete="off">
+      <button id="rbType">Eingeben</button>
+      <div class="remote-quick">
+        <button data-combo="enter" title="Enter">&#8629;</button>
+        <button data-combo="esc" title="Esc">Esc</button>
+        <button data-combo="tab" title="Tab">Tab</button>
+        <button data-combo="backspace" title="Backspace">&#9003;</button>
+        <button data-combo="up" title="Pfeil hoch">&uarr;</button>
+        <button data-combo="down" title="Pfeil runter">&darr;</button>
+        <button data-combo="left" title="Pfeil links">&larr;</button>
+        <button data-combo="right" title="Pfeil rechts">&rarr;</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="camPanel" class="hidden">
+    <div class="screen-head">
+      <span>Handy-Kamera</span>
+      <button id="camClose" title="Schließen">&#10005;</button>
+    </div>
+    <video id="camPreview" autoplay playsinline muted></video>
+  </div>
+
+  <div id="toolsPanel" class="hidden">
+    <label class="photo-btn" for="photoInput" title="Bild senden">&#128444;</label>
+    <input type="file" id="photoInput" accept="image/*" capture="environment" hidden>
+    <button id="micBtn" class="mic-btn" title="Sprachnachricht aufnehmen">&#127908;</button>
+    <button id="audioBtn" class="mic-btn" title="Sprachmemo anhängen">&#128206;</button>
+    <input type="file" id="audioInput" accept="audio/*" hidden>
+    <button id="ttsBtn" class="mic-btn" title="Sprachausgabe an/aus">&#128266;</button>
+    <button id="voiceBtn" class="mic-btn" title="Stimme aendern">&#127925;</button>
+    <button id="screenBtn" class="mic-btn" title="PC-Bildschirm ansehen">&#128421;</button>
+    <button id="camBtn" class="mic-btn" title="Handy-Kamera an PC senden">&#127909;</button>
+    <button id="wolBtn" class="mic-btn" title="PC wecken (Wake on LAN)">&#9215;</button>
+  </div>
+
+  <div id="voicePanel" class="hidden">
+    <div class="voice-card">
+      <h2>Stimme von Jarvis</h2>
+      <label>Sprach-Engine</label>
+      <select id="vEngine">
+        <option value="edge">Edge TTS - natuerlich (Internet)</option>
+        <option value="piper">Piper - lokale neuronale Stimme</option>
+        <option value="sapi">Windows (SAPI) - klassisch</option>
+      </select>
+      <label id="vEdgeLabel">Edge-Stimme</label>
+      <select id="vEdge"></select>
+      <label id="vPiperLabel">Piper-Stimme (lokal)</label>
+      <select id="vPiper"></select>
+      <div class="confirm-btns">
+        <button id="vTest">Vorspielen</button>
+        <button id="vClose">Schliessen</button>
+      </div>
+      <p id="vInfo" class="err"></p>
+    </div>
+  </div>
+
+  <div id="confirmCard" class="hidden">
+    <p id="confirmMsg"></p>
+    <div class="confirm-btns">
+      <button id="confirmYes">Ausfuehren</button>
+      <button id="confirmNo">Abbrechen</button>
+    </div>
+  </div>
+
+<footer>
+    <button id="toolsBtn" class="mic-btn tools-btn" title="Weitere Funktionen">&#9776;</button>
+    <input type="text" id="input" placeholder="Nachricht an Jarvis ..." autocomplete="off">
+    <button id="send" class="send-btn">Senden</button>
+  </footer>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

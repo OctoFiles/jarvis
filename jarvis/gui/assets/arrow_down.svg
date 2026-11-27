@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Pfeil nach unten fuer QComboBox (Qt-QSS laesst keine # in Data-URIs zu). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="10" height="6" viewBox="0 0 10 6">
+  <path d="M0 0 L10 0 L5 6 Z" fill="#8a6c4a"/>
+</svg>

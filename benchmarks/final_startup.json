@@ -1,0 +1,117 @@
+{
+  "runs": 3,
+  "median": {
+    "to_window_shown_ms": 1186.0,
+    "process_total_ms": 1816.5,
+    "working_set_rss": 139.5,
+    "private_bytes": 271.5,
+    "commit_vms": 271.5,
+    "threads": 19,
+    "handles": 559
+  },
+  "idle_cpu_percent_median": null,
+  "all": [
+    {
+      "phases_ms": {
+        "import_pyside6_ms": 152.9,
+        "import_main_window_ms": 833.5,
+        "qapplication_ms": 10.1,
+        "main_window_ctor_ms": 206.1,
+        "show_ms": 20.6,
+        "first_events_ms": 508.0
+      },
+      "to_window_shown_ms": 1223.2,
+      "process_total_ms": 1816.5,
+      "memory_mb": {
+        "working_set_rss": 140.4,
+        "private_bytes": 272.5,
+        "commit_vms": 272.5,
+        "uss": 97.6
+      },
+      "threads": 19,
+      "handles": 559,
+      "idle": {},
+      "heavy_after_import": [
+        "numpy",
+        "PIL",
+        "psutil"
+      ],
+      "heavy_after_start": [
+        "httpx",
+        "numpy",
+        "PIL",
+        "psutil"
+      ],
+      "qt_platform": "offscreen",
+      "jarvis_root": "C:\\Users\\Docto\\AppData\\Local\\Temp\\jarvis_bench_ys1721ob"
+    },
+    {
+      "phases_ms": {
+        "import_pyside6_ms": 149.3,
+        "import_main_window_ms": 814.1,
+        "qapplication_ms": 11.0,
+        "main_window_ctor_ms": 179.5,
+        "show_ms": 18.5,
+        "first_events_ms": 509.9
+      },
+      "to_window_shown_ms": 1172.4,
+      "process_total_ms": 1768.8,
+      "memory_mb": {
+        "working_set_rss": 139.5,
+        "private_bytes": 271.5,
+        "commit_vms": 271.5,
+        "uss": 96.8
+      },
+      "threads": 19,
+      "handles": 559,
+      "idle": {},
+      "heavy_after_import": [
+        "numpy",
+        "PIL",
+        "psutil"
+      ],
+      "heavy_after_start": [
+        "httpx",
+        "numpy",
+        "PIL",
+        "psutil"
+      ],
+      "qt_platform": "offscreen",
+      "jarvis_root": "C:\\Users\\Docto\\AppData\\Local\\Temp\\jarvis_bench_lanl1zy0"
+    },
+    {
+      "phases_ms": {
+        "import_pyside6_ms": 155.8,
+        "import_main_window_ms": 815.7,
+        "qapplication_ms": 9.6,
+        "main_window_ctor_ms": 188.6,
+        "show_ms": 16.3,
+        "first_events_ms": 561.0
+      },
+      "to_window_shown_ms": 1186.0,
+      "process_total_ms": 1831.8,
+      "memory_mb": {
+        "working_set_rss": 139.1,
+        "private_bytes": 270.8,
+        "commit_vms": 270.8,
+        "uss": 96.4
+      },
+      "threads": 19,
+      "handles": 559,
+      "idle": {},
+      "heavy_after_import": [
+        "numpy",
+        "PIL",
+        "psutil"
+      ],
+      "heavy_after_start": [
+        "httpx",
+        "numpy",
+        "PIL",
+        "psutil"
+      ],
+      "qt_platform": "offscreen",
+      "jarvis_root": "C:\\Users\\Docto\\AppData\\Local\\Temp\\jarvis_bench_5fgc9lrd"
+    }
+  ]
+}

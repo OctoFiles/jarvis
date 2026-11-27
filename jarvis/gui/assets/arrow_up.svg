@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Pfeil nach oben fuer QSpinBox / QDoubleSpinbox. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="8" height="5" viewBox="0 0 8 5">
+  <path d="M0 5 L8 5 L4 0 Z" fill="#c9a678"/>
+</svg>

@@ -1,0 +1,128 @@
+"""Einstiegspunkt der Jarvis-Anwendung."""
+from __future__ import annotations
+
+import os
+import sys
+import threading
+import traceback
+
+# Fensterloser Start (pythonw.exe / EXE ohne Konsole): Dort ist
+# sys.stdout/sys.stderr None. JEDES print()/stderr.write (auch aus
+# Drittbibliotheken) wuerde sonst sofort crashen. Deshalb frueh auf
+# devnull umbiegen - VOR allen anderen Imports (Logger bindet stderr).
+#
+# WICHTIG: Nicht nur auf None pruefen. In einer Konsole-EXE existieren die
+# Streams, kodieren aber cp1252. Jarvis schreibt Emojis und Pfeile in die
+# Logs; jeder solche Aufruf warf dann UnicodeEncodeError. Und weil logging
+# den Fehler nochmal nach stderr meldet - wo er wieder an der Kodierung
+# scheitert - entstand eine Endloskaskade, die den PC an die Grenze brachte.
+# errors="backslashreplace" verhindert das generell.
+try:
+    for _name in ("stdout", "stderr"):
+        _stream = getattr(sys, _name, None)
+        if _stream is None:
+            setattr(sys, _name, open(os.devnull, "w"))
+        else:
+            try:
+                _stream.reconfigure(errors="backslashreplace")
+            except Exception:
+                pass
+except Exception:
+    pass
+
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
+
+from PySide6.QtCore import QLockFile, Qt  # noqa: E402
+from PySide6.QtGui import QFont  # noqa: E402
+from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+
+from jarvis.gui.theme import DARK_STYLESHEET  # noqa: E402
+from jarvis.utils.logger import log  # noqa: E402
+
+
+def _excepthook(exc_type, exc_value, exc_tb) -> None:
+    log.critical("Unbehandelter Fehler", exc_info=(exc_type, exc_value, exc_tb))
+    try:
+        box = QMessageBox()
+        box.setIcon(QMessageBox.Critical)
+        box.setWindowTitle("Jarvis \u2013 Unerwarteter Fehler")
+        box.setText("Es ist ein unerwarteter Fehler aufgetreten. Jarvis l\u00e4uft weiter.")
+        detail = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+        box.setDetailedText(detail[-4000:])
+        box.exec()
+    except Exception:
+        pass
+
+
+def _thread_excepthook(args) -> None:
+    log.critical(
+        "Unbehandelter Fehler in einem Thread",
+        exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
+    )
+
+
+sys.excepthook = _excepthook
+threading.excepthook = _thread_excepthook
+
+
+def _acquire_instance_lock(app: QApplication, notify: bool = True):
+    """Verhindert eine zweite Jarvis-Instanz auf denselben Daten.
+
+    Zwei parallel gestartete Instanzen wuerden Mikrofon, TTS, Web-Bridge und
+    Hintergrunddienste doppelt belegen. Tests und bewusst parallele Laeufe
+    koennen die Sperre per Umgebungsvariable umgehen; der Satelliten-Modus
+    (``--satellite``) laeuft absichtlich neben einer normalen Instanz.
+
+    Rueckgabe: ``(lock, ok)``. ``lock`` muss am Leben bleiben, solange die
+    Anwendung laeuft, sonst gibt Qt die Sperre wieder frei.
+    """
+    if (os.environ.get("JARVIS_NO_CONFIG_WRITE") == "1"
+            or os.environ.get("JARVIS_ALLOW_MULTI") == "1"
+            or os.environ.get("JARVIS_SATELLITE") == "1"):
+        return None, True
+    from jarvis.config.settings import data_dir
+
+    lock = QLockFile(os.path.join(data_dir(), "jarvis.lock"))
+    if lock.tryLock(100):
+        return lock, True
+    log.warning("Jarvis laeuft bereits - zweite Instanz beendet.")
+    if notify:
+        QMessageBox.information(
+            None,
+            "Jarvis l\u00e4uft bereits",
+            "Jarvis ist schon gestartet. Bitte das vorhandene Fenster bzw. "
+            "das Symbol im Infobereich verwenden.",
+        )
+    return None, False
+
+
+def main() -> int:
+    # Optionaler Startschalter fuer den Satelliten-Server (Laptop-Client).
+    if any(arg in ("--satellite", "-s") for arg in sys.argv[1:]):
+        os.environ["JARVIS_SATELLITE"] = "1"
+    app = QApplication(sys.argv)
+    app.setApplicationName("Jarvis")
+    # Fusion als Basis: einheitliches Zeichnen auf allen Windows-Versionen,
+    # das Stylesheet uebernimmt danach die gesamte Optik.
+    app.setStyle("Fusion")
+    # Segoe UI Variable, falls vorhanden (Windows 11), sonst Segoe UI.
+    # 10pt entspricht dem Layout-Raster aus jarvis.gui.theme.
+    app.setFont(QFont("Segoe UI Variable Text", 10))
+    app.setStyleSheet(DARK_STYLESHEET)
+
+    _instance_lock, _instance_ok = _acquire_instance_lock(app)
+    if not _instance_ok:
+        return 0
+
+    from jarvis.gui.main_window import MainWindow
+
+    window = MainWindow()
+    window.show()
+    log.info("Jarvis gestartet")
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

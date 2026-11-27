@@ -1,0 +1,14 @@
+2026-11-18 11:08:16,622 [INFO] jarvis: Lokales Modell wird vorgeladen (Wake-Word).
+2026-11-18 11:08:16,907 [INFO] jarvis: Web-Bridge gestartet auf Port 8537
+2026-11-18 11:08:16,922 [INFO] jarvis: CUDA-Bibliotheken registriert: D:\ki\opencode projekts\jarvis-app\jarvis-app\venv\Lib\site-packages\nvidia
+WARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.
+ * Running on all addresses (0.0.0.0)
+ * Running on http://127.0.0.1:8537
+ * Running on http://192.168.178.58:8537
+Press CTRL+C to quitFatal Python error: _enter_buffered_busy: could not acquire lock for <_io.BufferedWriter name='<stderr>'> at interpreter shutdown, possibly due to daemon threads
+Python runtime state: finalizing (tstate=0x00007ffee5f53d50)
+
+Current thread 0x000050a4 (most recent call first):
+  <no Python frame>
+
+Extension modules: shiboken6.Shiboken, PySide6.QtCore, PySide6.QtGui, PySide6.QtWidgets, PIL._imaging, charset_normalizer.md, charset_normalizer.cd, requests.packages.charset_normalizer.md, requests.packages.chardet.md, requests.packages.charset_normalizer.cd, requests.packages.chardet.cd, psutil._psutil_windows, numpy._core._multiarray_umath, numpy.linalg._umath_linalg, PySide6.QtNetwork, PySide6.QtMultimedia, av._core, av.logging, av.buffer, av.audio.format, av.error, av.dictionary, av.container.pyio, av.format, av.index, av.utils, av.stream, av.container.streams, av.sidedata.encparams, av.sidedata.motionvectors, av.sidedata.sidedata, av.opaque, av.packet, av.container.input, av.container.output, av.container.core, av.codec.context, av.video.format, av.video.reformatter, av.plane, av.video.plane, av.video.frame, av.video.stream, av.codec.hwaccel, av.codec.codec, av.frame, av.audio.layout, av.audio.plane, av.audio.frame, av.audio.stream, markupsafe._speedups, av.filter.link, av.filter.context, av.filter.graph, av.filter.filter, av.filter.loudnorm, av.audio.resampler, av.audio.codeccontext, av.audio.fifo, av.bitstream, av.device, av.video.codeccontext, google_crc32c._crc32c, _cffi_backend (total: 64)

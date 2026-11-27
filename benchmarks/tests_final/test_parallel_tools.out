@@ -1,0 +1,5 @@
+Parser OK
+Parallel OK: 3 Aktionen in 0.39 s (sequenziell waere ~1,05 s)
+Risiko-Schutz OK
+Gesamtrunde OK: open_app erledigt | volume_set erledigt
+PARALLEL TOOLS TEST OK
