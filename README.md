@@ -335,6 +335,23 @@ nutzt, öffnet **⚙ Einstellungen → Cloud-API-Key** und trägt seinen eigenen
 ein. Er wird nur lokal in `JarvisData\data\config.json` gespeichert;
 `JarvisData/` ist per `.gitignore` vom Repository ausgeschlossen.
 
+### Handy-Weboberfläche (HTTPS)
+
+Mit `web_enabled: true` startet die mobile Oberfläche automatisch mit Jarvis:
+
+```
+https://<PC-IP>:8537
+```
+
+Beispiel: `https://192.168.178.122:8537` im WLAN oder die Tailscale-IP des PCs.
+Daneben läuft ein HTTP-Fallback auf Port `8538`.
+
+Das Zertifikat ist selbstsigniert. Beim ersten Aufruf im Browser die Warnung
+bestätigen; das Zertifikat gibt es unter `https://<PC-IP>:8537/api/cert`.
+Mikrofonaufnahme im Handy-Browser funktioniert nur über HTTPS. Ohne
+`web_password` ist die Seite offen und sollte nur im privaten Netz erreichbar
+sein.
+
 ### Eigener „Ja Sir“-Sound
 
 Der Wake-Word-Klang liegt unter `sounds/ja_sir.mp3`. Eigene Datei verwenden:

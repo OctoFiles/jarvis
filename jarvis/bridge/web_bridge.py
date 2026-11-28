@@ -363,7 +363,7 @@ class WebBridge:
                 continue
             try:
                 # IP-Adresse oder Hostname?
-                san.append(ipaddress.ip_address(extra))
+                san.append(x509.IPAddress(ipaddress.ip_address(extra)))
             except ValueError:
                 san.append(x509.DNSName(extra))
         cert = (
