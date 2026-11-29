@@ -345,6 +345,14 @@
     $("desktopAdvancedFields").appendChild(label);
   }
 
+  /* Der gespeicherte API-Key wird vom Server nie zurueckgegeben. Damit das
+     Feld nicht wie "geloescht" aussieht, zeigt es eine Maske; die Maske selbst
+     wird nie gespeichert, ein neu getippter Wert ersetzt den Key. */
+  const API_KEY_MASK = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022";
+  let apiKeyStored = false;
+
+  const apiKeyInput = () => form.querySelector('[data-key="api_key"]');
+
   async function loadSettings() {
     const info = $("desktopSettingsInfo");
     const saveBtn = $("desktopSaveSettings");
@@ -365,12 +373,16 @@
         known.add(key);
       });
       Object.entries(settings).forEach(([key, value]) => setField(key, value));
-      const keyField = form.querySelector('[data-key="api_key"]');
+      const keyField = apiKeyInput();
+      apiKeyStored = Boolean(data.settings?.api_key_set);
       if (keyField) {
-        keyField.value = "";
-        keyField.placeholder = data.settings?.api_key_set
+        keyField.value = apiKeyStored ? API_KEY_MASK : "";
+        keyField.placeholder = apiKeyStored
           ? "gespeichert - leer lassen zum Behalten"
           : "API-Key eintragen";
+        keyField.title = apiKeyStored
+          ? "API-Key ist gespeichert (wird nicht angezeigt). Neu tippen ersetzt ihn."
+          : "";
       }
       info.textContent = "";
       settingsLoaded = true;
@@ -435,6 +447,13 @@
         values[key] = field.checked;
       } else if (field.type === "number") {
         if (field.value.trim() !== "") values[key] = Number(field.value);
+      } else if (key === "api_key") {
+        // Die Maske ist kein Key: leer senden heisst "gespeicherten behalten"
+        // (der Server laesst api_key dann unveraendert).
+        let value = field.value;
+        if (value === API_KEY_MASK) value = "";
+        else if (value.startsWith(API_KEY_MASK)) value = value.slice(API_KEY_MASK.length);
+        values[key] = value;
       } else {
         values[key] = field.value;
       }
@@ -451,14 +470,20 @@
     }
     info.textContent = "Speichere ...";
     try {
+      const payload = collectSettings();
       const response = await fetch("/api/desktop/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ settings: collectSettings() }),
+        body: JSON.stringify({ settings: payload }),
       });
       const data = await response.json();
       if (!data.ok) throw new Error(data.error || "Speichern fehlgeschlagen");
-      info.textContent = "Gespeichert.";
+      // Nach dem Speichern neu laden: die Maske zeigt dann auch beim allerersten
+      // Eintragen an, dass der Key wirklich hinterlegt ist.
+      await loadSettings();
+      info.textContent = payload.api_key
+        ? "Gespeichert - API-Key uebernommen."
+        : "Gespeichert.";
       await refreshState();
       setTimeout(closePanels, 650);
     } catch (error) {
@@ -510,6 +535,20 @@
     } catch (_) {
       window.__jarvisLevel = 0;
     }
+  }
+
+  // Maske antippen = Feld leeren, damit ein neuer Key nicht an die Punkte
+  // angehaengt wird.
+  const apiKeyFieldEl = apiKeyInput();
+  if (apiKeyFieldEl) {
+    apiKeyFieldEl.addEventListener("focus", () => {
+      if (apiKeyFieldEl.value === API_KEY_MASK) apiKeyFieldEl.value = "";
+    });
+    apiKeyFieldEl.addEventListener("blur", () => {
+      if (!apiKeyFieldEl.value.trim() && apiKeyStored) {
+        apiKeyFieldEl.value = API_KEY_MASK;
+      }
+    });
   }
 
   refreshState();
