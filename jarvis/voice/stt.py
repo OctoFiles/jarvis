@@ -18,6 +18,45 @@ from jarvis.utils.logger import log
 from jarvis.voice.recorder import SAMPLE_RATE
 
 
+def _relax_av_open() -> None:
+    """Gleicht den PyAV-19-Bruch in faster-whisper aus.
+
+    PyAV 19 hat ``metadata_errors``/``metadata_encoding`` aus ``av.open()``
+    entfernt; faster-whisper 1.2.1 sendet ``metadata_errors="ignore"`` aber
+    weiterhin, wodurch jede Transkription mit ``TypeError: open() got an
+    unexpected keyword argument 'metadata_errors'`` abbricht. faster-whisper
+    holt ``av.open`` bei jedem Aufruf frisch aus dem Modul, deshalb reicht ein
+    Wrapper hier. Bei aelteren PyAV-Versionen bleibt alles unveraendert (dort
+    bedeutet der Parameter noch etwas).
+    """
+    try:
+        import av
+    except Exception:  # noqa: BLE001 - ohne PyAV gibt es nichts auszugleichen
+        return
+    original = getattr(av, "open", None)
+    if original is None or getattr(original, "_jarvis_compat", False):
+        return
+    try:
+        major = int(str(getattr(av, "__version__", "0")).split(".")[0])
+    except (TypeError, ValueError):
+        major = 0
+    if major < 19:
+        return
+
+    def open_compat(*args, **kwargs):
+        # PyAV 19 liest Metadaten immer verlustfrei (surrogateescape) - die
+        # alten Schalter existieren nicht mehr und muessen weg.
+        kwargs.pop("metadata_errors", None)
+        kwargs.pop("metadata_encoding", None)
+        return original(*args, **kwargs)
+
+    open_compat._jarvis_compat = True  # type: ignore[attr-defined]
+    av.open = open_compat
+
+
+_relax_av_open()
+
+
 # DLL-Verzeichnisse der per pip installierten CUDA-Pakete. Die Handles muessen
 # am Leben bleiben, sonst entfernt Windows das Verzeichnis sofort wieder.
 _cuda_dll_dirs: list = []
