@@ -490,8 +490,16 @@ class Transcriber:
 
     @staticmethod
     def _to_wav(path: str) -> Optional[str]:
-        """Konvertiert beliebiges Audio nach 16-kHz-Mono-WAV via ffmpeg."""
-        ffmpeg = shutil.which("ffmpeg") or shutil.which("ffmpeg.exe")
+        """Konvertiert beliebiges Audio nach 16-kHz-Mono-WAV via ffmpeg.
+
+        Nutzt bewusst denselben Helfer wie die Sprachausgabe: im PyInstaller-Build
+        liegt ffmpeg nicht im PATH, sondern kommt aus ``imageio-ffmpeg``. Vorher
+        fand der Build hier kein ffmpeg und reichte Browser-Audio (webm/AAC)
+        unkonvertiert an faster-whisper weiter.
+        """
+        from jarvis.tts.ffmpeg_util import find_ffmpeg
+
+        ffmpeg = find_ffmpeg()
         if not ffmpeg:
             return None
         fd, out = tempfile.mkstemp(suffix=".wav", prefix="jarvis_stt_")

@@ -8,6 +8,11 @@ httpx[http2]>=0.27
 numpy>=1.24
 sounddevice>=0.4.6
 faster-whisper>=1.0
+# PyAV 19 hat den Parameter metadata_errors aus av.open() entfernt, faster-whisper
+# 1.2.1 sendet ihn aber weiter -> Transkription bricht ab mit "open() got an
+# unexpected keyword argument 'metadata_errors'". Bis faster-whisper das
+# offiziell nachzieht, bleibt av unter 19.
+av>=11,<19
 PyAutoGUI>=0.9.54
 PyGetWindow>=0.0.9
 psutil>=5.9
