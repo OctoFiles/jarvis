@@ -25,6 +25,21 @@ BUILD_MIN_CHARS = 2500
 # So oft darf der Agent ans Weiterarbeiten erinnert werden.
 BUILD_MAX_NUDGES = 8
 
+# Im Bau-Modus stehen nur diese Werkzeuge zur Verfuegung. Ohne die
+# Beschraenkung griff das Modell stattdessen zu open_url/open_app und kam
+# nie zum Schreiben.
+BUILD_TOOLS = (
+    "write_file",
+    "append_file",
+    "read_file",
+    "list_files",
+    "search_files",
+    "create_folder",
+    "research",
+    "web_search",
+    "calculate",
+)
+
 _VERB_RE = re.compile(
     r"\b(?:erstell\w*|erstelle|baue?|bau|programmier\w*|schreibe?|schreib"
     r"|mach(?:e)?\s+mir|design\w*|klon\w*|nachbau\w*|entwickel\w*"

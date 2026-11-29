@@ -34,6 +34,7 @@ from jarvis.ai.task_mode import (
     BUILD_MAX_TOKENS,
     BUILD_MIN_CHARS,
     BUILD_TIME_BUDGET,
+    BUILD_TOOLS,
     BUILD_TRUNCATION_RETRIES,
     is_build_task,
 )
@@ -637,16 +638,18 @@ class Agent(QObject):
         if not written:
             return (
                 "[SYSTEM] Es wurde noch NICHTS geschrieben. Antworte jetzt "
-                "ausschliesslich mit einem JSON-Aufruf von write_file und lege "
-                "die Datei an (HTML-Kopf mit CSS). Kein Text, keine Erklaerung."
+                "ausschliesslich mit einem JSON-Aufruf von write_file und gib "
+                "BEIDE Argumente an: {\"path\": \"index.html\", \"content\": "
+                "\"<!DOCTYPE html>...\"}. Kein Text, keine Erklaerung."
             )
         where = f" in '{path}'" if path else ""
+        target = path or "index.html"
         return (
             f"[SYSTEM] Die Datei{where} hat erst {written} Zeichen und ist damit "
-            "unfertig. Schreibe den NAECHSTEN Abschnitt mit append_file (weitere "
-            "Sektionen, Karten, Footer, responsive Regeln). Antworte NUR mit dem "
-            "JSON-Aufruf - keine Zusammenfassung, solange die Aufgabe nicht "
-            "fertig ist."
+            "unfertig. Schreibe den NAECHSTEN Abschnitt mit append_file und gib "
+            f"BEIDE Argumente an: {{\"path\": \"{target}\", \"content\": "
+            "\"<html...>\"}}. Antworte NUR mit dem JSON-Aufruf - keine "
+            "Zusammenfassung, solange die Aufgabe nicht fertig ist."
         )
 
     def _note_correction(self, user_text: str) -> None:
@@ -832,6 +835,9 @@ class Agent(QObject):
                         self.registry.specs_json(
                             compact=self._use_compact_specs(),
                             query=user_text if (self._tool_filter_enabled() and use_tools) else "",
+                            # Bau-Modus: nur Schreib-/Recherche-Werkzeuge -
+                            # sonst greift das Modell zu open_url statt zu tippen.
+                            only=BUILD_TOOLS if build_task else None,
                         ) if use_tools else "",
                         user_query=user_text,
                         tools_enabled=use_tools,
@@ -1083,6 +1089,33 @@ class Agent(QObject):
                 tool_name = call.get("tool", "")
                 arguments = call.get("arguments") or {}
                 log.info("Modell fordert Tool '%s' an: %s", tool_name, arguments)
+
+                # Bau-Modus: alles ausser Schreiben/Recherchieren wird mit
+                # einem klaren Hinweis abgelehnt - sonst oeffnet das Modell
+                # den Browser und schreibt nie eine Datei.
+                if build_task and tool_name not in BUILD_TOOLS:
+                    nudges += 1
+                    if nudges <= BUILD_MAX_NUDGES:
+                        log.info(
+                            "Bau-Modus: '%s' nicht erlaubt - Weiterarbeiten "
+                            "(Erinnerung %d)", tool_name, nudges,
+                        )
+                        self.history.append({
+                            "role": "assistant",
+                            "content": json.dumps(call, ensure_ascii=False),
+                        })
+                        self.history.append({
+                            "role": "user",
+                            "content": (
+                                f"[TOOL ERROR] '{tool_name}' ist im Bau-Modus "
+                                "nicht verfuegbar. Erlaubt sind: "
+                                + ", ".join(BUILD_TOOLS)
+                                + ". Schreibe die Datei jetzt mit write_file, "
+                                "danach die weiteren Abschnitte mit append_file."
+                            ),
+                        })
+                        steps += 1
+                        continue
 
                 # Duplikat-Schutz VOR der Ausfuehrung: Fordert das Modell
                 # EXAKT dieselbe Aktion erneut an (gleicher Tool + gleiche

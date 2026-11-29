@@ -6,7 +6,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from jarvis.ocr.reader import OCRReader
 from jarvis.tools import app_control, app_control_extra, file_tools, image_tools, input_control, latest_item, media, memory_store, presets, process_tools, screen_tools, self_diagnosis, settings_tools, system_tools, ui_automation, web_actions, web_info
@@ -2280,8 +2280,18 @@ class ToolRegistry:
     def names(self) -> List[str]:
         return list(self._tools)
 
-    def specs_json(self, compact: bool = False, query: str = "") -> str:
-        tools = self.select_tools(query)
+    def specs_json(self, compact: bool = False, query: str = "",
+                   only: Optional[Sequence[str]] = None) -> str:
+        """Tool-Liste als JSON. ``only`` beschraenkt auf genau diese Namen
+
+        (Bau-Modus: nur Schreib-/Recherche-Werkzeuge, damit das Modell nicht
+        stattdessen den Browser oeffnet).
+        """
+        if only:
+            allowed = [str(n) for n in only]
+            tools = [self._tools[n] for n in allowed if n in self._tools]
+        else:
+            tools = self.select_tools(query)
         if compact:
             specs = [self._spec_compact(t) for t in tools]
         else:
