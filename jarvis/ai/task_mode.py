@@ -17,6 +17,13 @@ import re
 BUILD_MAX_STEPS = 30
 BUILD_TIME_BUDGET = 900.0       # Sekunden fuer eine Bau-Runde
 BUILD_TRUNCATION_RETRIES = 8    # grosse Dateien brauchen mehrere Anlaeufe
+# Antwortgrenze pro Modellaufruf: 1024 Token reichen fuer ~60 Zeilen HTML.
+BUILD_MAX_TOKENS = 4096
+# Unter dieser Zeichenzahl gilt eine Datei als unfertig - dann wird
+# weitergearbeitet statt zusammenzufassen.
+BUILD_MIN_CHARS = 2500
+# So oft darf der Agent ans Weiterarbeiten erinnert werden.
+BUILD_MAX_NUDGES = 8
 
 _VERB_RE = re.compile(
     r"\b(?:erstell\w*|erstelle|baue?|bau|programmier\w*|schreibe?|schreib"
@@ -64,22 +71,43 @@ def is_build_task(user_text: str) -> bool:
     return bool(_VERB_RE.search(text) or _HINT_RE.search(text))
 
 
-BUILD_MODE_PROMPT = """
+# Eigener System-Prompt fuer den Bau-Modus. Er ERSETZT den Sprach-Prompt:
+# dessen Regeln ("1-2 Saetze, muendlich, kein Markdown") sind das Gegenteil
+# von dem, was fuer eine vollstaendige Seite oder App gebraucht wird.
+_BUILD_PROMPT_HEAD = """Du bist Jarvis, ein KI-Assistent auf einem Windows-PC, und arbeitest jetzt im
+BAU-MODUS. Der Nutzer will ein FERTIGES Ergebnis (Webseite, App, Datei, Projekt)
+- keine Beschreibung, keine Skizze, keinen Platzhalter. Du hast Zeit und viele
+Werkzeug-Schritte.
 
-# Bau-Modus (du hast jetzt ZEIT)
-Der Nutzer will etwas Groesseres: eine App, eine Seite, eine Datei oder ein
-Projekt. Antworte NICHT mit einer Zusammenfassung, solange das nicht fertig ist.
-- Ein Werkzeug pro Antwort, dann [TOOL RESULT] abwarten und weitermachen.
-- Grosse Dateien in Teilen: write_file fuer den Kopf (ca. 40-60 Zeilen), danach
-  append_file fuer jeden weiteren Teil. Niemals den Code als Chattext ausgeben.
-- Nach jedem Schreibvorgang mit read_file/list_files pruefen, Fehler sofort
-  korrigieren, statt sie zu erwaehnen.
-- Details selbst entscheiden (Farben, Abstaende, Struktur), nicht nachfragen.
-- Erst wenn alles steht: ein bis zwei Saetze Ergebnis und wo die Dateien liegen.
-- Kein "hier ist ein Ansatz" und kein Platzhalter-Code: was geschrieben ist,
-  muss vollstaendig sein."""
+# So arbeitest du
+1. Antworte ausschliesslich mit EINEM JSON-Werkzeugaufruf:
+   {"tool": "<name>", "arguments": {...}} - kein Text davor oder danach.
+2. Plane kurz fuer dich, entscheide Aufbau, Farben und Texte selbst. Frage nicht
+   nach, ausser der Auftrag ist wirklich unklar.
+3. Schreibe Dateien VOLLSTAENDIG: write_file fuer den Kopf, danach append_file
+   fuer jeden weiteren Abschnitt (je 40-80 Zeilen). Eine Webseite ist erst
+   fertig, wenn Navigation, Hero, mehrere Inhaltsabschnitte, Bilder/Flaechen
+   und Footer stehen - mindestens etwa 250 Zeilen HTML/CSS.
+4. Details statt Platzhalter: echte Absaetze, Karten, Preise, Buttons, Hover-
+   Effekte, responsive Regeln (@media). Keine "Lorem ipsum" und keine Todos.
+5. Nach jedem Schreibvorgang mit read_file die Datei pruefen (Groesse, Ende)
+   und Fehler sofort korrigieren.
+6. Inhalte ueber echte Firmen/Produkte nie erfinden: mit research/web_search
+   nachsehen, sonst neutral formulieren.
+7. Arbeite weiter, bis die Aufgabe wirklich fertig ist. Fasse NICHT zusammen,
+   solange Dateien fehlen oder unvollstaendig sind.
+8. Erst am Ende ein bis zwei Saetze: was fertig ist und wo die Datei liegt.
+
+# Regeln
+- Nur diese Werkzeuge benutzen (keine erfundenen Namen):
+{tool_specs_json}
+- Kein Code im Chattext, kein Markdown, keine Zwischenerklaerungen.
+- Interne Tags ([TOOL RESULT], [TOOL ERROR]) nie ausgeben."""
 
 
-def build_system_block(enabled: bool) -> str:
-    """Zusatz-Block fuer den System-Prompt ("" ausserhalb des Bau-Modus)."""
-    return BUILD_MODE_PROMPT if enabled else ""
+def build_prompt(tool_specs_json: str, extra_context: str = "") -> str:
+    """System-Prompt fuer den Bau-Modus (ersetzt den Sprach-Prompt)."""
+    prompt = _BUILD_PROMPT_HEAD.replace("{tool_specs_json}", tool_specs_json or "")
+    if extra_context:
+        prompt += "\n" + extra_context
+    return prompt

@@ -29,7 +29,10 @@ from jarvis.ai.lm_studio_client import (
 )
 from jarvis.ai.system_prompt import build_system_prompt
 from jarvis.ai.task_mode import (
+    BUILD_MAX_NUDGES,
     BUILD_MAX_STEPS,
+    BUILD_MAX_TOKENS,
+    BUILD_MIN_CHARS,
     BUILD_TIME_BUDGET,
     BUILD_TRUNCATION_RETRIES,
     is_build_task,
@@ -284,6 +287,8 @@ class Agent(QObject):
         self.task_active: bool = False
         self.task_progress: int = 0
         self.task_text: str = ""
+        self._build_chars: int = 0
+        self._build_last_path: str = ""
         # _cancel wurde oben bereits angelegt und an den Client gehaengt.
         # Quelle der aktuellen Anfrage ('gui' | 'telegram' ...). Wird von
         # der Telegram-Bridge gesetzt, damit Bestaetigungen an den richtigen
@@ -341,7 +346,9 @@ class Agent(QObject):
             return False
         return callable(getattr(self.client, "chat_stream", None))
 
-    def _chat_streaming(self, messages) -> Tuple[str, str]:
+    def _chat_streaming(
+        self, messages, max_tokens: Optional[int] = None
+    ) -> Tuple[str, str]:
         """Ruft das Modell mit Token-Streaming auf und zeigt Text live an.
 
         Sichtbare Antwortstuecke gehen ueber ``reply_stream`` an die UI (und
@@ -349,9 +356,11 @@ class Agent(QObject):
         _StreamGate zurueckgehalten.
         """
         if not self._use_stream():
-            return self.client.chat_with_reasoning(messages)
+            return self.client.chat_with_reasoning(messages, max_tokens=max_tokens)
         gate = _StreamGate(self.reply_stream.emit)
-        return self.client.chat_stream(messages, on_delta=gate.feed)
+        return self.client.chat_stream(
+            messages, max_tokens=max_tokens, on_delta=gate.feed
+        )
 
     @property
     def _vision_ok(self) -> bool:
@@ -582,6 +591,11 @@ class Agent(QObject):
         """
         args = dict(arguments or {})
         executed.append((str(name), args))
+        if success and name in ("write_file", "append_file"):
+            # Wie viel Inhalt wurde in dieser Runde wirklich geschrieben?
+            # Unter BUILD_MIN_CHARS gilt die Aufgabe als unfertig.
+            self._build_chars += len(str(args.get("content") or ""))
+            self._build_last_path = str(args.get("path") or self._build_last_path)
         self._last_tool_step = (str(name), args)
         self._last_request = request or ""
         self._last_tool_at = time.time()
@@ -611,6 +625,29 @@ class Agent(QObject):
             self.task_progress_changed.emit(self.task_progress, self.task_text)
         except Exception:
             pass
+
+    def _build_nudge(self) -> str:
+        """Erinnerung ans Weiterarbeiten, wenn das Modell zu frueh aufhoert.
+
+        Im Bau-Modus zaehlt nicht die Antwort, sondern der geschriebene Inhalt:
+        solange die Datei zu klein ist, wird der naechste Schritt verlangt.
+        """
+        written = int(getattr(self, "_build_chars", 0) or 0)
+        path = getattr(self, "_build_last_path", "") or ""
+        if not written:
+            return (
+                "[SYSTEM] Es wurde noch NICHTS geschrieben. Antworte jetzt "
+                "ausschliesslich mit einem JSON-Aufruf von write_file und lege "
+                "die Datei an (HTML-Kopf mit CSS). Kein Text, keine Erklaerung."
+            )
+        where = f" in '{path}'" if path else ""
+        return (
+            f"[SYSTEM] Die Datei{where} hat erst {written} Zeichen und ist damit "
+            "unfertig. Schreibe den NAECHSTEN Abschnitt mit append_file (weitere "
+            "Sektionen, Karten, Footer, responsive Regeln). Antworte NUR mit dem "
+            "JSON-Aufruf - keine Zusammenfassung, solange die Aufgabe nicht "
+            "fertig ist."
+        )
 
     def _note_correction(self, user_text: str) -> None:
         """Speichert eine Nutzer-Korrektur zur letzten Tool-Aktion.
@@ -674,6 +711,9 @@ class Agent(QObject):
             max_steps = max(configured, BUILD_MAX_STEPS) if build_task else configured
             deadline = time.monotonic() + BUILD_TIME_BUDGET if build_task else None
             self.task_active = build_task
+            self._build_chars = 0
+            self._build_last_path = ""
+            nudges = 0
             if build_task:
                 log.info("Bau-Modus: bis zu %d Schritte, %.0f s Zeit",
                          max_steps, BUILD_TIME_BUDGET)
@@ -807,7 +847,12 @@ class Agent(QObject):
                 # Nur die finale Antwort darf spaeter in Chat/TTS landen.
                 # Mit Streaming erscheinen die ersten Woerter sofort in der UI.
                 t_llm = time.monotonic()
-                raw, thought = self._chat_streaming(messages)
+                raw, thought = self._chat_streaming(
+                    messages,
+                    # Bau-Modus: 1024 Token reichen fuer ~60 Zeilen - damit
+                    # wird keine vollstaendige Seite fertig.
+                    max_tokens=BUILD_MAX_TOKENS if build_task else None,
+                )
                 timing["llm"] += time.monotonic() - t_llm
                 # Defensive Aufraeumung: Sollten trotzdem Thinking-Tags
                 # (evtl. mit eingebetteten Tool-JSON) durchkommen, werden sie
@@ -970,6 +1015,28 @@ class Agent(QObject):
                                     if success else result_text
                                 )
                             break
+                    if (build_task and nudges < BUILD_MAX_NUDGES
+                            and steps < max_steps - 1
+                            and self._build_chars < BUILD_MIN_CHARS):
+                        # Das Modell wollte schon zusammenfassen, obwohl noch
+                        # fast nichts auf der Platte steht: weiterarbeiten.
+                        nudges += 1
+                        log.info(
+                            "Bau-Modus: erst %d Zeichen geschrieben - "
+                            "weiterarbeiten (Erinnerung %d)",
+                            self._build_chars, nudges,
+                        )
+                        self.reply_stream_reset.emit()
+                        self.history.append({"role": "assistant", "content": raw})
+                        self.history.append({
+                            "role": "user", "content": self._build_nudge(),
+                        })
+                        steps += 1
+                        self._set_task_progress(
+                            int(min(90, 5 + 85.0 * steps / max(max_steps, 1))),
+                            f"Schritt {steps + 1} von bis zu {max_steps}",
+                        )
+                        continue
                     final_answer = display_text or raw.strip()
                     break
 
@@ -1026,6 +1093,16 @@ class Agent(QObject):
                 except Exception:
                     sig = (tool_name, str(arguments))
                 if sig == self._last_exec_sig:
+                    if build_task and nudges < BUILD_MAX_NUDGES:
+                        # Im Bau-Modus ist eine Wiederholung kein Grund
+                        # aufzuhoeren - der naechste Abschnitt fehlt noch.
+                        nudges += 1
+                        self.history.append({"role": "assistant", "content": raw})
+                        self.history.append({
+                            "role": "user", "content": self._build_nudge(),
+                        })
+                        steps += 1
+                        continue
                     log.info("Doppelte Aktion '%s' ignoriert - Schleife beendet.", tool_name)
                     final_answer = self._last_exec_result or (
                         "Das habe ich bereits erledigt.")

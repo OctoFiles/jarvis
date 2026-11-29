@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import Optional, Set
 
-from jarvis.ai.task_mode import build_system_block
+from jarvis.ai.task_mode import build_prompt
 from jarvis.memory.learning import prompt_block as learning_prompt_block
 from jarvis.memory.store import memory_context_text
 
@@ -106,9 +106,13 @@ def build_system_prompt(tool_specs_json: str, user_query: str = "",
                 re.findall(r'"name"\s*:\s*"([A-Za-z0-9_]+)"', tool_specs_json)
             )
         learning = learning_prompt_block(user_query, tool_names)
-    context_block = memory_block + (("\n\n" + learning) if learning else "")
+    # Bau-Modus: eigener Prompt statt der Sprachregeln ("1-2 Saetze, muendlich").
     if build_mode:
-        context_block += "\n" + build_system_block(True)
+        return build_prompt(
+            tool_specs_json,
+            memory_block + (("\n\n" + learning) if learning else ""),
+        )
+    context_block = memory_block + (("\n\n" + learning) if learning else "")
     if not tools_enabled:
         return SMALL_TALK_PROMPT.format(memory_block=context_block)
     if compact:
