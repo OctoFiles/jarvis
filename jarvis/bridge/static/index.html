@@ -62,6 +62,9 @@
       <button id="remoteBtn" class="head-btn" title="Live-Steuerung ein/aus">
         <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 3 6.5 17 2.3-7.2L21 10.5z"/></svg>
       </button>
+      <button id="screenCfg" class="head-btn" title="Stream: Auflösung und FPS">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3"/><path d="M12 18.5v3"/><path d="M2.5 12h3"/><path d="M18.5 12h3"/><path d="m5.2 5.2 2.1 2.1"/><path d="m16.7 16.7 2.1 2.1"/><path d="m18.8 5.2-2.1 2.1"/><path d="m7.3 16.7-2.1 2.1"/></svg>
+      </button>
       <button id="screenBig" class="head-btn" title="Groß anzeigen">
         <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H4v5"/><path d="M15 4h5v5"/><path d="M15 20h5v-5"/><path d="M9 20H4v-5"/></svg>
       </button>
@@ -73,11 +76,34 @@
       <span class="grip-bar"></span>
       <span id="screenGripLabel">Zoom 1.0x</span>
     </div>
+    <div id="screenSettings" class="hidden">
+      <label>Auflösung
+        <select id="screenRes">
+          <option value="640">640 px</option>
+          <option value="960">960 px</option>
+          <option value="1280">1280 px</option>
+          <option value="1600">1600 px</option>
+          <option value="1920">1920 px</option>
+        </select>
+      </label>
+      <label>FPS
+        <select id="screenFps">
+          <option value="5">5</option>
+          <option value="10">10</option>
+          <option value="15">15</option>
+          <option value="24">24</option>
+          <option value="30">30</option>
+        </select>
+      </label>
+      <span id="screenCfgInfo"></span>
+    </div>
     <div id="screenWrap">
       <img id="screenImg" alt="PC-Bildschirm">
       <video id="screenVideo" autoplay playsinline muted></video>
     </div>
     <div id="remoteBar" class="hidden">
+      <button id="rbLeft" title="Linksklick an der Cursor-Position">Links</button>
+      <button id="rbMid" title="Mittelklick an der Cursor-Position">Mitte</button>
       <button id="rbRight" title="Rechtsklick an der Cursor-Position">Rechts</button>
       <button id="rbDbl" title="Doppelklick an der Cursor-Position">Doppel</button>
       <button id="rbMode" title="Ziehen = Maus bewegen oder scrollen">Maus</button>

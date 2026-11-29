@@ -403,17 +403,21 @@ class WebBridge:
     # ------------------------------------------------------------------
     # Bildschirm-Freigabe: PC-Bildschirm -> Handy (Stream) und Handy-Kamera -> PC
     # ------------------------------------------------------------------
-    def _capture_screen_jpeg(self, fast: bool = False) -> bytes:
+    def _capture_screen_jpeg(self, fast: bool = False, max_width=None, quality=None) -> bytes:
         """Greift den Bildschirm ab und liefert ein JPEG.
 
         Nutzt den schnellen mss-Grab (mit Mauszeiger). fast=True verwenden
         waehrend aktiver Maus-Steuerung: kleiner/schneller kodiert, damit der
         Cursor auf dem Handy fluessiger folgt.
         """
+        max_w = int(max_width) if max_width else (540 if fast else 720)
+        max_w = max(320, min(max_w, 2560))
+        q = int(quality) if quality is not None else (40 if fast else 50)
+        q = max(20, min(q, 85))
         try:
             from jarvis.bridge.rtc_screen import fast_snapshot_rgb
 
-            img = fast_snapshot_rgb(max_width=540 if fast else 720, draw_cursor=True)
+            img = fast_snapshot_rgb(max_width=max_w, draw_cursor=True)
         except Exception:
             # Fallback, falls mss/rtc_screen nicht verfuegbar ist.
             from PIL import Image, ImageGrab
@@ -421,12 +425,11 @@ class WebBridge:
             img = ImageGrab.grab()
             if img.mode in ("RGBA", "P", "LA"):
                 img = img.convert("RGB")
-            max_w = 540 if fast else 720
             if img.width > max_w:
                 ratio = max_w / img.width
                 img = img.resize((max_w, int(img.height * ratio)), Image.BILINEAR)
         buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=40 if fast else 50)
+        img.save(buf, format="JPEG", quality=q)
         return buf.getvalue()
 
     def _remote_active(self) -> bool:
@@ -1133,7 +1136,15 @@ class WebBridge:
             if not self._check_auth():
                 return jsonify({"ok": False, "error": "nicht angemeldet"}), 401
             try:
-                data = self._capture_screen_jpeg()
+                max_w = int(request.args.get("w", 720))
+            except (TypeError, ValueError):
+                max_w = 720
+            try:
+                quality = int(request.args.get("q", 50))
+            except (TypeError, ValueError):
+                quality = 50
+            try:
+                data = self._capture_screen_jpeg(max_width=max_w, quality=quality)
             except Exception as exc:
                 log.warning("Screen-Capture fehlgeschlagen: %s", exc)
                 return jsonify({"ok": False, "error": f"Bildschirm nicht verfuegbar: {exc}"}), 503
@@ -1625,8 +1636,17 @@ class WebBridge:
                             continue
                         typ = data.get("type")
                         if typ == "offer" and peer is None:
+                            try:
+                                rtc_fps = int(data.get("fps", 24))
+                            except (TypeError, ValueError):
+                                rtc_fps = 24
+                            try:
+                                rtc_w = int(data.get("maxWidth", 1280))
+                            except (TypeError, ValueError):
+                                rtc_w = 1280
+                            rtc_w = max(320, min(rtc_w, 2560))
                             peer = RTCPeerConnection()
-                            track = ScreenVideoTrack()
+                            track = ScreenVideoTrack(fps=rtc_fps, max_width=rtc_w)
                             peer.addTrack(track)
 
                             def state(note=[]):
@@ -1661,11 +1681,28 @@ class WebBridge:
                 if not self._valid_token(str(token)):
                     return
                 log.info("Screen-WebSocket verbunden")
+                # Aufloesung/FPS kommen vom Handy (Stream-Einstellungen).
+                try:
+                    max_w = int(_req.args.get("w", 720))
+                except (TypeError, ValueError):
+                    max_w = 720
+                max_w = max(320, min(max_w, 2560))
+                try:
+                    fps = float(_req.args.get("fps", 8))
+                except (TypeError, ValueError):
+                    fps = 8.0
+                fps = max(1.0, min(fps, 30.0))
+                try:
+                    quality = int(_req.args.get("q", 50))
+                except (TypeError, ValueError):
+                    quality = 50
                 try:
                     while True:
                         try:
                             aktiv = self._remote_active()
-                            data = self._capture_screen_jpeg(fast=aktiv)
+                            data = self._capture_screen_jpeg(
+                                fast=aktiv, max_width=max_w, quality=quality
+                            )
                         except Exception as exc:
                             log.warning("Screen-Capture fehlgeschlagen: %s", exc)
                             break
@@ -1673,9 +1710,12 @@ class WebBridge:
                             ws.send(data)
                         except Exception:
                             break
-                        # Waehrend der Steuerung schneller (fluessiger Cursor),
-                        # sonst sparsamer.
-                        time.sleep(0.12 if aktiv else 0.25)
+                        # Gewaehlte Bildrate; waehrend der Steuerung etwas
+                        # schneller, damit der Cursor fluessig folgt.
+                        delay = 1.0 / fps
+                        if aktiv:
+                            delay = min(delay, 0.12)
+                        time.sleep(max(0.02, delay))
                 except Exception:
                     log.warning("Screen-WebSocket beendet", exc_info=True)
             @self._sock.route("/ws/remote")

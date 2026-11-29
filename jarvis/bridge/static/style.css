@@ -806,3 +806,101 @@ footer {
 
 .grip-bar { width: 40px; height: 4px; border-radius: 999px; background: var(--line-strong); }
 #screenGrip.dragging .grip-bar { background: var(--accent); }
+
+/* ---------- Stream-Einstellungen (Aufloesung / FPS) ---------- */
+#screenSettings {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 6px 4px;
+  border-top: 1px solid rgba(255,154,46,.14);
+}
+#screenSettings.hidden { display: none; }
+#screenSettings label {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 9px;
+  letter-spacing: .8px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+#screenSettings select {
+  background: var(--panel2);
+  border: 1px solid rgba(255,154,46,.24);
+  border-radius: 7px;
+  color: var(--text);
+  font-size: 12px;
+  padding: 5px 4px;
+}
+#screenCfgInfo { font-size: 10px; color: var(--muted); padding-bottom: 6px; white-space: nowrap; }
+
+/* ---------- Fullscreen: Klick-Leiste bleibt unten sichtbar ---------- */
+#screenPanel:fullscreen,
+#screenPanel.screen-big {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: #000;
+  z-index: 999;
+}
+#screenPanel:fullscreen .screen-head,
+#screenPanel.screen-big .screen-head {
+  margin: 0;
+  padding: 6px 10px;
+  background: rgba(8,5,3,.9);
+}
+#screenPanel:fullscreen #screenGrip,
+#screenPanel.screen-big #screenGrip { display: none; }
+#screenPanel:fullscreen #screenWrap,
+#screenPanel.screen-big #screenWrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#screenPanel:fullscreen #screenImg,
+#screenPanel:fullscreen #screenVideo,
+#screenPanel.screen-big #screenImg,
+#screenPanel.screen-big #screenVideo {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: contain;
+  border-radius: 0;
+}
+#screenPanel:fullscreen #remoteBar,
+#screenPanel.screen-big #remoteBar {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  background: #000;
+}
+#screenPanel:fullscreen #remoteKeys,
+#screenPanel.screen-big #remoteKeys {
+  margin: 0;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  background: #000;
+}
+#screenPanel:fullscreen #screenSettings,
+#screenPanel.screen-big #screenSettings {
+  background: #000;
+  padding: 6px 10px calc(6px + env(safe-area-inset-bottom));
+}
+#remoteBar button {
+  min-width: 0;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

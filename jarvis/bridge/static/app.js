@@ -611,6 +611,44 @@ let rtcPc = null;
 let rtcWs = null;
 let rtcWatchdog = null;
 let rtcVideoSeen = false; // Video-Frames sind angekommen -> nicht mehr auf MJPG wechseln
+
+/* Aufloesung und FPS des PC-Streams (gilt fuer WebRTC und MJPEG-Fallback). */
+const STREAM_KEY = "jarvis.screenStream";
+let streamCfg = { width: 1280, fps: 15 };
+function loadStreamCfg() {
+  try {
+    const o = JSON.parse(localStorage.getItem(STREAM_KEY) || "{}");
+    if (o && Number(o.width)) streamCfg.width = Number(o.width);
+    if (o && Number(o.fps)) streamCfg.fps = Number(o.fps);
+  } catch (_) {}
+  const res = $("screenRes");
+  const fps = $("screenFps");
+  if (res) res.value = String(streamCfg.width);
+  if (fps) fps.value = String(streamCfg.fps);
+  const info = $("screenCfgInfo");
+  if (info) info.textContent = streamCfg.width + " px \u00b7 " + streamCfg.fps + " FPS";
+}
+function applyStreamCfg() {
+  try { localStorage.setItem(STREAM_KEY, JSON.stringify(streamCfg)); } catch (_) {}
+  const info = $("screenCfgInfo");
+  if (info) info.textContent = streamCfg.width + " px \u00b7 " + streamCfg.fps + " FPS";
+  restartScreenStream();
+}
+let streamRestartTimer = null;
+function restartScreenStream() {
+  if (!screenPanelOpen) return;
+  // Aufloesung und FPS kurz nacheinander geaendert? Nur EINMAL neu
+  // verbinden, sonst entstehen zwei parallele WebRTC-Verbindungen.
+  if (streamRestartTimer) clearTimeout(streamRestartTimer);
+  streamRestartTimer = setTimeout(() => {
+    streamRestartTimer = null;
+    if (!screenPanelOpen) return;
+    if (screenWs) { const old = screenWs; screenWs = null; try { old.close(); } catch (_) {} }
+    stopRtc();
+    if (screenTimer) { clearInterval(screenTimer); screenTimer = null; }
+    openScreenWs();
+  }, 250);
+}
 function showScreenVideo() {
   const v = $("screenVideo");
   const i = $("screenImg");
@@ -703,6 +741,7 @@ function waitIceComplete(pc, ms) {
   });
 }
 async function openRtcScreen() {
+  if (rtcPc || rtcWs) return;
   try {
     if (!window.RTCPeerConnection) throw new Error("kein WebRTC");
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
@@ -754,7 +793,12 @@ async function openRtcScreen() {
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     await waitIceComplete(pc, 4000);
-    ws.send(JSON.stringify({ type: "offer", sdp: pc.localDescription.sdp }));
+    ws.send(JSON.stringify({
+      type: "offer",
+      sdp: pc.localDescription.sdp,
+      fps: streamCfg.fps,
+      maxWidth: streamCfg.width,
+    }));
     screenWs = ws;
     if (screenTimer) { clearInterval(screenTimer); screenTimer = null; }
     if (rtcWatchdog) clearTimeout(rtcWatchdog);
@@ -790,7 +834,8 @@ function startMjpegScreen() {
     if (screenWs && screenWs.readyState <= 1) return;
     showScreenImg();
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(proto + "//" + location.host + "/ws/screen");
+    const ws = new WebSocket(proto + "//" + location.host + "/ws/screen?w=" +
+      encodeURIComponent(streamCfg.width) + "&fps=" + encodeURIComponent(streamCfg.fps));
     ws.binaryType = "arraybuffer";
     ws.onopen = () => {
       screenWs = ws;
@@ -807,6 +852,7 @@ function startMjpegScreen() {
     };
     ws.onerror = () => { try { ws.close(); } catch (_) {} };
     ws.onclose = () => {
+      if (screenWs !== ws) return;
       screenWs = null;
       if (!screenPanelOpen) return;
       if (!screenTimer) {
@@ -820,6 +866,7 @@ function startMjpegScreen() {
 }
 function openScreenWs() {
   if (screenWs && screenWs.readyState <= 1) return;
+  if (rtcPc || rtcWs) return;
   if (!window.RTCPeerConnection) { startMjpegScreen(); return; }
   openRtcScreen();
 }
@@ -831,13 +878,11 @@ function stopScreen() {
   if (screenTimer) { clearInterval(screenTimer); screenTimer = null; }
   if (screenUrl) { URL.revokeObjectURL(screenUrl); screenUrl = null; }
   $("screenImg").removeAttribute("src");
-  const wrap = $("screenWrap");
-  if (wrap && (wrap.classList.contains("screen-big") || document.fullscreenElement)) {
-    if (document.fullscreenElement) {
-      const fn = document.exitFullscreen || wrap.webkitExitFullscreen;
-      if (fn) fn.call(document).catch(() => {});
-    }
-    wrap.classList.remove("screen-big");
+  const panel = $("screenPanel");
+  if (panel) panel.classList.remove("screen-big");
+  if (document.fullscreenElement) {
+    const fn = document.exitFullscreen || document.webkitExitFullscreen;
+    if (fn) fn.call(document).catch(() => {});
   }
 }
 $("screenBtn").addEventListener("click", () => {
@@ -866,33 +911,50 @@ $("screenPanel").addEventListener("touchmove", (ev) => {
 document.addEventListener("touchmove", (ev) => {
   if (screenPanelOpen) ev.preventDefault();
 }, { passive: false });
+// Fullscreen auf das ganze Panel legen (nicht nur das Bild), damit die
+// Klick-Leiste unten sichtbar bleibt.
 $("screenBig").addEventListener("click", () => {
-  const wrap = $("screenWrap");
-  const v = $("screenVideo");
-  const isVideo = v && !v.classList.contains("hidden") && v.videoWidth;
+  const panel = $("screenPanel");
   if (document.fullscreenElement) {
-    const fn = document.exitFullscreen || wrap.webkitExitFullscreen;
+    const fn = document.exitFullscreen || document.webkitExitFullscreen;
     if (fn) fn.call(document).catch(() => {});
     return;
   }
-  if (wrap.requestFullscreen) {
-    wrap.requestFullscreen().catch(() => { wrap.classList.toggle("screen-big"); });
-  } else if (isVideo && v.webkitEnterFullscreen) {
-    v.webkitEnterFullscreen();
+  if (panel.classList.contains("screen-big")) {
+    panel.classList.remove("screen-big");
+    return;
+  }
+  if (panel.requestFullscreen) {
+    // Manche Browser (bzw. eingebettete Ansichten) beantworten den
+    // Fullscreen-Wunsch gar nicht: dann wenigstens die eingebaute
+    // Vollbild-Ansicht zeigen, damit die Klick-Leiste sichtbar bleibt.
+    const fallback = () => {
+      if (document.fullscreenElement !== panel) panel.classList.add("screen-big");
+    };
+    try {
+      const req = panel.requestFullscreen();
+      if (req && req.then) {
+        req.then(() => setTimeout(fallback, 350)).catch(fallback);
+      }
+      setTimeout(fallback, 700);
+    } catch (_) {
+      fallback();
+    }
+  } else if (panel.webkitRequestFullscreen) {
+    panel.webkitRequestFullscreen();
   } else {
-    wrap.classList.toggle("screen-big");
+    panel.classList.add("screen-big");
   }
 });
 document.addEventListener("fullscreenchange", () => {
-  const wrap = $("screenWrap");
-  if (!wrap) return;
-  if (document.fullscreenElement) wrap.classList.remove("screen-big");
-  else wrap.classList.remove("screen-big");
+  const panel = $("screenPanel");
+  if (panel) panel.classList.remove("screen-big");
 });
 async function refreshScreen() {
   if (screenWs && screenWs.readyState === 1) return;
   try {
-    const r = await fetch("/api/screen?t=" + Date.now());
+    const r = await fetch("/api/screen?t=" + Date.now() + "&w=" +
+      encodeURIComponent(streamCfg.width));
     const ct = r.headers.get("content-type") || "";
     if (ct.startsWith("image/")) {
       const blob = await r.blob();
@@ -1029,7 +1091,7 @@ $("remoteBtn").addEventListener("click", async () => {
   if (!remotePing) {
     remotePing = setInterval(() => { if (remoteOn) remote("ping", {}); }, 20000);
   }
-  addBubble("tool", "Live-Steuerung aktiv: Tippen = Linksklick, Ziehen = Maus bewegen.");
+  addBubble("tool", "Live-Steuerung aktiv: Ziehen = Maus bewegen, Tippen = Klick an der Cursorposition.");
 });
 function bindRemoteTarget(el) {
   el.addEventListener("touchstart", (ev) => {
@@ -1086,7 +1148,9 @@ function bindRemoteTarget(el) {
       if (units) remote("scroll", { amount: units });
       return;
     }
-    if (!s.moved) remote("click", Object.assign({ button: "left", clicks: 1 }, toScreen(s.x, s.y)));
+    // Klick NICHT an den Tipp-Punkt springen lassen: der Finger hat den
+    // Cursor vorher per Ziehen positioniert, dort soll der Klick landen.
+    if (!s.moved) remote("click", { button: "left", clicks: 1 });
   });
   el.addEventListener("mousedown", (ev) => {
     if (!remoteOn || ev.button !== 0) return;
@@ -1130,8 +1194,10 @@ window.addEventListener("mouseup", (ev) => {
     if (units) remote("scroll", { amount: units });
     return;
   }
-  if (!s.moved) remote("click", Object.assign({ button: "left", clicks: 1 }, toScreen(ev.clientX, ev.clientY)));
+  if (!s.moved) remote("click", { button: "left", clicks: 1 });
 });
+$("rbLeft").addEventListener("click", () => remote("click", { button: "left", clicks: 1 }));
+$("rbMid").addEventListener("click", () => remote("click", { button: "middle", clicks: 1 }));
 $("rbRight").addEventListener("click", () => remote("click", { button: "right", clicks: 1 }));
 $("rbDbl").addEventListener("click", () => remote("click", { button: "left", clicks: 2 }));
 $("rbMode").addEventListener("click", () => {
@@ -1310,6 +1376,20 @@ $("vTest").addEventListener("click", async () => {
   } catch (e) {
     $("vInfo").textContent = e.message;
   }
+});
+
+/* ---------- Stream-Einstellungen ---------- */
+loadStreamCfg();
+$("screenCfg").addEventListener("click", () => {
+  $("screenSettings").classList.toggle("hidden");
+});
+$("screenRes").addEventListener("change", () => {
+  streamCfg.width = Number($("screenRes").value) || 1280;
+  applyStreamCfg();
+});
+$("screenFps").addEventListener("change", () => {
+  streamCfg.fps = Number($("screenFps").value) || 15;
+  applyStreamCfg();
 });
 
 /* ---------- Start ---------- */

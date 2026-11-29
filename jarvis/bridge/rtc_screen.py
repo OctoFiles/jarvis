@@ -360,7 +360,7 @@ class ScreenVideoTrack(MediaStreamTrack):
 
     def __init__(self, fps: int = 24, max_width: int = 1280) -> None:
         super().__init__()
-        self._fps = max(10, min(int(fps), 60))
+        self._fps = max(1, min(int(fps), 60))
         self._max_width = int(max_width)
         self._frame_ms = int(1000 / self._fps)
         self._pts = 0
