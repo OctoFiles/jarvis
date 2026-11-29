@@ -201,7 +201,14 @@ class MainWindow(QMainWindow):
         # RSA-2048-Zertifikat und ruft "ipconfig" auf - beides dauert
         # mehrere hundert ms bis Sekunden und friert das Fenster ein.
         try:
-            if getattr(self.settings, "web_enabled", False):
+            # Headless (Tauri-Fenster) ist die Web-Seite die einzige
+            # Oberflaeche - sie muss also auch ohne web_enabled starten.
+            _headless = os.environ.get("JARVIS_HEADLESS") == "1"
+            if getattr(self.settings, "web_enabled", False) or _headless:
+                if _headless and not getattr(self.settings, "web_enabled", False):
+                    # Nur der eigene Rechner: ohne web_enabled bleibt der
+                    # Zugriff aus dem Netz aus.
+                    os.environ.setdefault("JARVIS_WEB_HOST", "127.0.0.1")
                 threading.Thread(
                     target=self._start_web_bridge, daemon=True,
                     name="jarvis-web-bridge-start",

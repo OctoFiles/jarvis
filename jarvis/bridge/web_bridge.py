@@ -187,6 +187,9 @@ class WebBridge:
         self.window = window
         self.agent = window.agent
         self.port = int(getattr(settings, "web_port", 8537))
+        # JARVIS_WEB_HOST=127.0.0.1 haelt die Seite auf diesem Rechner
+        # (Tauri-Fenster); ohne die Variable ist sie im Netz erreichbar.
+        self.host = os.environ.get("JARVIS_WEB_HOST", "").strip() or "0.0.0.0"
         self.password = str(getattr(settings, "web_password", "") or "")
         self.use_https = bool(getattr(settings, "web_https", False))
         self._ssl = None
@@ -390,7 +393,7 @@ class WebBridge:
     def _safe_run_app(self, port: int, ssl) -> None:
         try:
             self._app.run(
-                host="0.0.0.0",
+                host=self.host,
                 port=port,
                 threaded=True,
                 debug=False,

@@ -318,6 +318,8 @@ Entpacken, `Jarvis.exe` starten – das Fenster startet das Backend selbst und
 verbindet sich, sobald es bereit ist. Python muss nicht installiert werden.
 Die Daten (Config, Logs, Modelle) landen danach in `JarvisData\` neben der EXE.
 
+Ganz ohne Vorkenntnisse: **„Für Einsteiger: Schritt für Schritt“** ganz unten.
+
 ---
 
 ## Konfiguration
@@ -547,3 +549,122 @@ python -m tests.test_dynamic_bar
 | Keine Sprachausgabe | Piper wird automatisch geladen (Internet beim 1. Mal nötig); Fallback: `pip install pyttsx3` + deutsches Sprachpaket |
 | Programm nicht gefunden | Vollen Namen/Pfad sagen, z. B. „Öffne C:\\Programme\\…\\app.exe“ |
 | Modell antwortet ohne Aktion | Temperatur leicht senken; größeres Modell nutzen (Tool-Calls brauchen ein starkes 7B-Modell) |
+
+---
+
+## Für Einsteiger: Schritt für Schritt
+
+Diese Anleitung setzt **kein Vorwissen** voraus – kein Python, kein GitHub-Konto,
+keine Kommandozeile. Du brauchst Windows 10 oder 11 (64 Bit), ca. 5 GB freien
+Platz und beim ersten Start Internet.
+
+### Schritt 1 – Die ZIP-Datei herunterladen
+
+1. <https://github.com/OctoFiles/jarvis/releases> öffnen.
+2. Beim obersten Release (z. B. `v0.1.6`) unter **Assets** auf
+   **`Jarvis-v0.1.6-windows-x64.zip`** klicken.
+3. **Nicht** „Source code (zip)“ nehmen – das ist nur der Quellcode ohne fertige App.
+
+Die Datei ist ca. 1,7 GB groß (Spracherkennung, Stimmen und CUDA-Bibliotheken
+stecken mit drin).
+
+### Schritt 2 – Entpacken
+
+1. Rechtsklick auf die ZIP → **Alle extrahieren …**
+2. Ziel z. B. `C:\Jarvis` (kurzer Pfad ohne Sonderzeichen; nicht direkt im
+   Download-Ordner und nicht in OneDrive starten).
+3. Danach müssen **zusammen** im Ordner liegen:
+   `Jarvis.exe`, `jarvis-backend.exe`, `_internal\`.
+   Nichts davon einzeln verschieben – die drei gehören zusammen.
+
+### Schritt 3 – Windows-Warnung bestätigen (einmalig)
+
+Doppelklick auf `Jarvis.exe`. Meldet SmartScreen „Windows hat den Start dieser
+App verhindert“, weil die EXE nicht signiert ist:
+**Weitere Informationen → Trotzdem ausführen**.
+Die Datei stammt aus dem offiziellen GitHub-Release, der Quellcode liegt offen
+im Repository.
+
+### Schritt 4 – Starten
+
+Das Jarvis-Fenster zeigt den orangen Kern und „Backend wird vorbereitet …“.
+Nach **10–60 Sekunden** (der erste Start dauert länger) erscheint die
+Oberfläche. Neben der EXE entsteht der Ordner `JarvisData\` – dort liegen
+Einstellungen, Logs und geladene Modelle. Fenster schließen beendet auch das
+Backend.
+
+### Schritt 5 – Ein Sprachmodell anschließen
+
+Ohne Modell antwortet Jarvis nicht.
+
+**Variante A – kostenlos und lokal (empfohlen): LM Studio**
+
+1. <https://lmstudio.ai> installieren und starten.
+2. Modell laden: `Qwen2.5-7B-Instruct` (GGUF), ca. 6 GB.
+3. Links **Developer → Local Server → Start Server** (Port `1234`), Modell laden.
+4. Jarvis findet `http://localhost:1234/v1` automatisch.
+
+**Variante B – Cloud mit eigenem API-Key**
+
+1. Im Jarvis-Fenster auf den Kern klicken → **⚙ Einstellungen**.
+2. Abschnitt **SPRACHMODELL**: Betriebsart „Cloud / API“, API-URL
+   (z. B. `https://openrouter.ai/api/v1`), Modellname und API-Key eintragen.
+3. **Speichern**.
+
+Oben rechts zeigt ein grüner Punkt mit Modellnamen, dass die Verbindung steht.
+
+### Schritt 6 – Mikrofon
+
+Beim ersten Sprechen fragt Windows nach dem Mikrofonzugriff → **Zulassen**.
+Unter **⚙ Einstellungen → SPRACHEINGABE** zeigt **Mikrofon testen**, welches
+Gerät Signal liefert; dort lässt sich das Mikrofon auch fest auswählen.
+
+### Schritt 7 – Loslegen
+
+- **„Hey Jarvis, öffne Chrome“** sagen oder unten Text eintippen und Enter.
+- Die erste Spracheingabe dauert länger: Whisper lädt einmalig ca. 500 MB nach.
+- Die erste Ansage lädt zusätzlich die Piper-Stimme (ca. 60 MB); danach offline.
+
+### Optional: Bildschirm vorlesen (OCR)
+
+```bat
+winget install UB-Mannheim.TesseractOCR
+```
+
+Beim Setup „Additional language data“ → **German (deu)** anhaken, Jarvis neu
+starten, dann z. B. „Was steht auf meinem Bildschirm?“.
+
+### Optional: Handy-Steuerung
+
+1. **⚙ Einstellungen → WEITERE EINSTELLUNGEN → „Web Enabled“** anhaken,
+   **Speichern**, Jarvis neu starten (Fenster schließen, `Jarvis.exe` erneut starten).
+2. Fragt die Windows-Firewall: **Zugriff zulassen** (private Netze genügen).
+3. Im gleichen WLAN im Handy-Browser: `http://<PC-IP>:8537`
+   (PC-IP über `ipconfig` herausfinden, z. B. `192.168.178.20`).
+4. Von unterwegs: [Tailscale](https://tailscale.com) auf PC und Handy
+   installieren, dann `http://<Tailscale-IP>:8537`.
+5. **Dringend:** in denselben Einstellungen unter **„Web Password“** ein
+   Passwort setzen – sonst kann jeder im Netz den PC steuern. Für Mikrofon im
+   Handy-Browser zusätzlich **„Web Https“** aktivieren.
+
+### Aktualisieren
+
+Neue ZIP herunterladen, in einen **neuen** Ordner entpacken, den Ordner
+`JarvisData` aus der alten Installation dorthin kopieren, `Jarvis.exe` starten.
+Der alte Programmordner kann danach gelöscht werden.
+
+### Deinstallieren
+
+Fenster schließen (beendet auch das Backend), dann den kompletten Programmordner
+inklusive `JarvisData\` löschen. Es bleiben keine Dienste zurück – außer du hast
+in den Einstellungen „Mit Windows starten“ aktiviert.
+
+### Wenn etwas nicht klappt
+
+| Symptom | Ursache / Lösung |
+|---|---|
+| Fenster bleibt bei „Backend wird vorbereitet …“ | `Jarvis.exe`, `jarvis-backend.exe` und `_internal` müssen im selben Ordner liegen. Log: `JarvisData\logs\jarvis.log` |
+| „LM Studio wurde nicht gefunden“ | LM Studio starten, Modell laden, Server auf Port 1234 starten |
+| Verbindung grün, aber keine brauchbaren Antworten | Modell zu klein – `Qwen2.5-7B-Instruct` statt 3B verwenden |
+| SmartScreen blockt dauerhaft | Rechtsklick auf die ZIP → Eigenschaften → „Zulassen“ → erneut entpacken |
+| Handy-Seite lädt nicht | „Web Enabled“ gespeichert **und** Jarvis neu gestartet? Firewall-Regel für Port 8537 prüfen |

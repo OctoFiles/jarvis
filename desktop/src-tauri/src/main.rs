@@ -228,11 +228,13 @@ fn spawn_backend() -> Option<Child> {
         if let Some(directory) = current.parent() {
             for name in ["jarvis-backend.exe", "Jarvis.exe"] {
                 let path = directory.join(name);
-                // Nicht die Tauri-EXE selbst als Backend starten.
+                // Nicht die Tauri-EXE selbst als Backend starten: sonst
+                // startet Jarvis.exe immer wieder neue Fenster.
                 if path == current || !path.is_file() {
-                    if let Some(child) = spawn_headless(&path, directory) {
-                        return Some(child);
-                    }
+                    continue;
+                }
+                if let Some(child) = spawn_headless(&path, directory) {
+                    return Some(child);
                 }
             }
         }
