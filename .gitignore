@@ -63,3 +63,7 @@ Desktop.ini
 .vscode/
 .idea/
 .DS_Store
+
+# Tauri / Rust
+desktop/src-tauri/target/
+desktop/src-tauri/gen/

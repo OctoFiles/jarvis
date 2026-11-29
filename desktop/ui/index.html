@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jarvis startet</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #050403;
+      --amber: #ffb23e;
+      --text: #f3dfbd;
+      --muted: #9b8a70;
+      --line: rgba(255, 178, 62, .2);
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 50% 42%, rgba(255, 160, 38, .13), transparent 33%),
+        var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    }
+    main {
+      width: min(430px, calc(100vw - 48px));
+      text-align: center;
+    }
+    .orb {
+      width: 92px;
+      height: 92px;
+      margin: 0 auto 28px;
+      border: 1px solid var(--line);
+      border-radius: 50%;
+      box-shadow: 0 0 0 14px rgba(255, 178, 62, .025), 0 0 56px rgba(255, 178, 62, .18);
+      position: relative;
+    }
+    .orb::before, .orb::after {
+      content: "";
+      position: absolute;
+      inset: 24px;
+      border-radius: inherit;
+      background: radial-gradient(circle at 38% 32%, #fff0bd, var(--amber) 45%, #8b4b05 100%);
+      box-shadow: 0 0 28px rgba(255, 178, 62, .55);
+      animation: breathe 2.6s ease-in-out infinite;
+    }
+    .orb::after {
+      inset: -12px;
+      background: transparent;
+      border: 1px solid rgba(255, 178, 62, .25);
+      animation: ring 2.6s ease-out infinite;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 19px;
+      font-weight: 600;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+    }
+    p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+    .status { margin-top: 24px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
+    @keyframes breathe { 50% { transform: scale(.86); opacity: .8; } }
+    @keyframes ring { 0% { transform: scale(.8); opacity: 0; } 45% { opacity: .8; } 100% { transform: scale(1.35); opacity: 0; } }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="orb" aria-hidden="true"></div>
+    <h1>Jarvis</h1>
+    <p>Der lokale Kern wird gestartet.<br>Sprachmodell, Stimme und Werkzeuge werden geladen.</p>
+    <p class="status" id="status">Backend wird vorbereitet …</p>
+  </main>
+  <script>
+    const status = document.getElementById("status");
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    async function waitForBackend() {
+      if (!window.__TAURI__?.core?.invoke) {
+        status.textContent = "Tauri-Bruecke nicht verfuegbar";
+        return;
+      }
+      for (let attempt = 0; attempt < 240; attempt += 1) {
+        try {
+          const url = await window.__TAURI__.core.invoke("backend_status");
+          if (url) {
+            status.textContent = "Verbunden";
+            window.location.replace(url);
+            return;
+          }
+        } catch (error) {
+          console.error(error);
+        }
+        await sleep(500);
+      }
+      status.textContent = "Backend antwortet nicht. Bitte Jarvis neu starten.";
+    }
+
+    waitForBackend();
+  </script>
+</body>
+</html>

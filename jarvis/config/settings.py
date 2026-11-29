@@ -216,6 +216,9 @@ class Settings:
 
     language: str = "de"
     mic_device_index: int = -1
+    # Windows nummeriert Audiogeraete staendig neu - der Name ist die
+    # verlaessliche Referenz auf das zuletzt funktionierende Mikrofon.
+    mic_device_name: str = ""
     require_confirmation: bool = True
     autostart: bool = False
     auto_listen_on_start: bool = True

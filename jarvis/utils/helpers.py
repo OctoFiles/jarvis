@@ -65,6 +65,17 @@ def set_autostart(enabled: bool) -> bool:
             winreg.HKEY_CURRENT_USER, AUTOSTART_RUN_KEY, 0, winreg.KEY_SET_VALUE
         ) as key:
             if enabled:
+                # Standard-Oberflaeche ist die Tauri-App. Wenn sie gebaut
+                # vorliegt, soll der Autostart sie starten; sonst wie bisher
+                # die Python-Oberflaeche.
+                tauri = os.path.join(
+                    project_root(), "desktop", "src-tauri", "target",
+                    "release", "jarvis-desktop.exe",
+                )
+                if os.path.isfile(tauri):
+                    winreg.SetValueEx(key, AUTOSTART_NAME, 0, winreg.REG_SZ,
+                                      f'"{tauri}"')
+                    return True
                 exe = sys.executable
                 if not getattr(sys, "frozen", False):
                     if os.path.basename(exe).lower() == "python.exe":

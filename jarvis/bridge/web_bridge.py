@@ -212,6 +212,7 @@ class WebBridge:
         self._screen_lock = threading.Lock()
         self._screen_thread = None
         self._cam_jpeg = None
+        self._cam_ts = 0.0
         self._ws_port = None
         self._ws_thread = None
         self._last_remote_at = 0.0  # Zeitpunkt der letzten Maus-/Tastatur-Aktion
@@ -589,6 +590,7 @@ class WebBridge:
 
     def _on_camframe(self, data: bytes) -> None:
         self._cam_jpeg = data
+        self._cam_ts = time.monotonic()
         try:
             win = getattr(self, "window", None)
             if win and hasattr(win, "on_webcam_frame"):
@@ -596,8 +598,16 @@ class WebBridge:
         except Exception as exc:
             log.warning("Weitergabe Handy-Kamera fehlgeschlagen: %s", exc)
 
+    @staticmethod
+    def _is_loopback() -> bool:
+        """PC-eigene Anfragen (Tauri-WebView) brauchen keinen PIN."""
+        addr = (request.remote_addr or "").strip().lower()
+        if addr.startswith("::ffff:"):
+            addr = addr[7:]
+        return addr.startswith("127.") or addr in ("::1", "localhost")
+
     def _valid_token(self, token: str) -> bool:
-        if not self.password:
+        if not self.password or self._is_loopback():
             return True
         if token and token in self._sessions and self._sessions.get(token, 0) > time.time():
             return True
@@ -654,7 +664,7 @@ class WebBridge:
     # Session / Login
     # ------------------------------------------------------------------
     def _check_auth(self) -> bool:
-        if not self.password:
+        if not self.password or self._is_loopback():
             return True
         token = request.cookies.get("jarvis_web")
         if token and token in self._sessions:
@@ -888,11 +898,10 @@ class WebBridge:
 
         @app.route("/")
         def index():
-            # Job 4.5: Frontend-Route unter Token pruefen (statische Dateien
-            # und Index gehoeren zusammen - ohne Auth kein unautorisierter
-            # Zugriff auf die Chat-Oberflaeche).
-            if not self._check_auth():
-                return jsonify({"ok": False, "error": "nicht angemeldet"}), 401
+            # Die App-Shell muss auch ohne Session laden koennen: app.js zeigt
+            # dann die Login-Maske. Wuerde "/" selbst 401 liefern, saehe der
+            # Browser nur JSON statt der Login-Seite. Alle /api-Routen bleiben
+            # weiterhin durch _check_auth geschuetzt.
             # Wer die Web-Oberflaeche oeffnet, will gleich fragen: lokales
             # Modell (falls aktiv) im Hintergrund vorladen.
             prewarm = getattr(self.window, "_prewarm_local", None)
@@ -905,10 +914,8 @@ class WebBridge:
 
         @app.route("/static/<path:filename>")
         def static_files(filename):
-            # Job 4.5: Statische Dateien (App-Shell, JS, CSS, PWA) unter
-            # Token pruefen - kein alternativer unautorisierter Pfad.
-            if not self._check_auth():
-                return jsonify({"ok": False, "error": "nicht angemeldet"}), 401
+            # App-Shell, JS, CSS und PWA-Manifest sind oeffentlich; sie
+            # enthalten keine Daten. Der Schutz liegt auf allen /api-Routen.
             return send_from_directory(STATIC_DIR, filename)
 
         @app.route("/api/health")
@@ -925,6 +932,192 @@ class WebBridge:
                             "mode": "local" if getattr(self.settings, "is_local_mode", False)
                             else "api",
                             "busy": self.agent.is_busy, "https": self.use_https})
+
+        @app.route("/api/desktop/state")
+        def desktop_state():
+            """Zustand und Hardwarewerte fuer die Tauri-Desktopansicht."""
+            if not self._check_auth():
+                return jsonify({"ok": False, "error": "nicht angemeldet"}), 401
+            client = getattr(self.window, "client", None)
+            model = (getattr(client, "model", "") or
+                     getattr(self.settings, "model_name", ""))
+            stats = {}
+            try:
+                import psutil
+                stats["cpu"] = round(float(psutil.cpu_percent(interval=None)), 0)
+                stats["ram"] = round(float(psutil.virtual_memory().percent), 0)
+            except Exception:
+                stats["cpu"] = stats["ram"] = None
+            try:
+                from jarvis.tools import hardware
+                cards = hardware.gpus()
+                if cards:
+                    card = cards[0]
+                    stats["gpu"] = card.util
+                    stats["gpu_temp"] = card.temp_c
+                    stats["vram_used_mb"] = card.mem_used_mb
+                    stats["vram_total_mb"] = card.mem_total_mb
+                free = sum(free for _d, _u, free, _t in hardware.drives())
+                stats["disk_free_gb"] = round(float(free), 1)
+            except Exception:
+                pass
+            started = (getattr(self.window, "_started", None)
+                       or getattr(getattr(self.window, "stage", None), "_started", None))
+            stats["uptime_s"] = int(time.time() - started) if started else 0
+            # Live-Pegel aus dem Wake-Gate: so sieht man sofort, ob gerade
+            # Ton am Mikrofon ankommt - nicht nur den Zustand vom Oeffnen.
+            voice = getattr(self.window, "voice", None)
+            gate = getattr(voice, "_gate", None)
+            mic_state = {
+                "label": (getattr(voice, "_mic_label", "") or
+                          getattr(gate, "device_label", "")),
+                "signal_ok": bool(getattr(voice, "_mic_signal_ok", False)),
+                "device": getattr(voice, "_active_mic", None),
+                "peak": 0,
+            }
+            if gate is not None:
+                mic_state["peak"] = int(getattr(gate, "_peak", 0) or 0)
+                mic_state["label"] = (getattr(gate, "device_label", "") or
+                                      mic_state["label"])
+                mic_state["device"] = getattr(gate, "active_device",
+                                              mic_state["device"])
+                if bool(getattr(gate, "has_stream", lambda: False)()):
+                    # Offener Stream = Mikrofon bereit. Frueher kippte die
+                    # Anzeige nach 6 s ohne Ton auf "kein Signal" und beim
+                    # naechsten Wort zurueck - das flackerte sichtbar.
+                    mic_state["signal_ok"] = True
+            return jsonify({
+                "ok": True,
+                "mode": "local" if getattr(self.settings, "is_local_mode", False)
+                else "api",
+                "model": model,
+                "tts_enabled": bool(getattr(self.settings, "tts_enabled", True)),
+                "voice_active": bool(getattr(
+                    getattr(self.window, "voice", None), "is_listening", lambda: False)()),
+                "voice_state": getattr(self.window, "_voice_state", "off"),
+                "mic": mic_state,
+                "busy": self.agent.is_busy,
+                "stats": stats,
+            })
+
+        @app.route("/api/desktop/mode", methods=["POST"])
+        def desktop_mode():
+            if not self._check_auth():
+                return jsonify({"ok": False, "error": "nicht angemeldet"}), 401
+            data = request.get_json(silent=True) or {}
+            mode = str(data.get("mode", "")).strip().lower()
+            if mode not in ("api", "local"):
+                return jsonify({"ok": False, "error": "ungueltiger Modus"}), 400
+            command = getattr(self.window, "desktop_command", None)
+            if command is None:
+                return jsonify({"ok": False, "error": "Desktop-Bruecke fehlt"}), 503
+            command.emit("set_mode", mode)
+            return jsonify({"ok": True, "mode": mode})
+
+        @app.route("/api/desktop/settings", methods=["GET", "POST"])
+        def desktop_settings():
+            if not self._check_auth():
+                return jsonify({"ok": False, "error": "nicht angemeldet"}), 401
+            if request.method == "GET":
+                from dataclasses import fields
+                hidden = {"web_password", "telegram_bot_token", "satellite_token"}
+                values = {}
+                for field in fields(type(self.settings)):
+                    if field.name in hidden:
+                        continue
+                    value = getattr(self.settings, field.name, None)
+                    if isinstance(value, (str, int, float, bool)) or value is None:
+                        values[field.name] = value
+                values["api_key"] = ""
+                values["api_key_set"] = bool(
+                    (getattr(self.settings, "api_key", "") or "").strip())
+                return jsonify({"ok": True, "settings": values})
+
+            data = request.get_json(silent=True) or {}
+            values = data.get("settings", data)
+            if not isinstance(values, dict):
+                return jsonify({"ok": False, "error": "ungueltige Einstellungen"}), 400
+            command = getattr(self.window, "desktop_command", None)
+            if command is None:
+                return jsonify({"ok": False, "error": "Desktop-Bruecke fehlt"}), 503
+            command.emit("apply_settings", values)
+            return jsonify({"ok": True})
+
+        @app.route("/api/desktop/voice", methods=["GET", "POST"])
+        def desktop_voice():
+            if not self._check_auth():
+                return jsonify({"ok": False, "error": "nicht angemeldet"}), 401
+            command = getattr(self.window, "desktop_command", None)
+            if command is None:
+                return jsonify({"ok": False, "error": "Desktop-Bruecke fehlt"}), 503
+            if request.method == "GET":
+                active = bool(getattr(
+                    getattr(self.window, "voice", None), "is_listening", lambda: False)())
+                return jsonify({"ok": True, "enabled": active,
+                                "state": getattr(self.window, "_voice_state", "off")})
+            data = request.get_json(silent=True) or {}
+            command.emit("set_voice", bool(data.get("enabled")))
+            return jsonify({"ok": True, "enabled": bool(data.get("enabled"))})
+
+        @app.route("/api/desktop/level")
+        def desktop_level():
+            """Live-Mikrofonpegel fuer das Pulsieren des Kerns."""
+            if not self._check_auth():
+                return jsonify({"ok": False, "error": "nicht angemeldet"}), 401
+            voice = getattr(self.window, "voice", None)
+            state = getattr(self.window, "_voice_state", "off")
+            # Im Standby ist das Mikrofon nur fuer das Wake-Word offen.
+            # Ein eingefrorener Pegel der letzten Aufnahme liess den Kern
+            # dauerhaft pulsieren ("er hoert noch zu"). Nur echte
+            # Aufnahmen duerfen den Pegel treiben.
+            level = float(getattr(voice, "_level", 0.0) or 0.0)
+            if state != "listening":
+                level = 0.0
+            return jsonify({"ok": True, "level": level, "state": state})
+
+        @app.route("/api/desktop/mic", methods=["GET"])
+        def desktop_mic():
+            """Eingabegeraete auflisten und auf Wunsch den Pegel messen."""
+            if not self._check_auth():
+                return jsonify({"ok": False, "error": "nicht angemeldet"}), 401
+            from jarvis.voice import mic_select
+            measure = str(request.args.get("measure", "")).lower() in (
+                "1", "true", "yes")
+            if measure:
+                devices = mic_select.rank(seconds=0.6,
+                                          exclude_loopback=False)
+            else:
+                devices = mic_select.input_devices(exclude_loopback=False)
+            active = getattr(getattr(self.window, "voice", None),
+                             "_mic_label", "")
+            return jsonify({
+                "ok": True,
+                "devices": devices,
+                "active": active,
+                "silence_peak": mic_select.SILENCE_PEAK,
+            })
+
+        @app.route("/api/desktop/clear", methods=["POST"])
+        def desktop_clear():
+            if not self._check_auth():
+                return jsonify({"ok": False, "error": "nicht angemeldet"}), 401
+            command = getattr(self.window, "desktop_command", None)
+            if command is None:
+                return jsonify({"ok": False, "error": "Desktop-Bruecke fehlt"}), 503
+            command.emit("clear_history", None)
+            with self._events_lock:
+                self._events = []
+            return jsonify({"ok": True})
+
+        @app.route("/api/desktop/stop", methods=["POST"])
+        def desktop_stop():
+            if not self._check_auth():
+                return jsonify({"ok": False, "error": "nicht angemeldet"}), 401
+            command = getattr(self.window, "desktop_command", None)
+            if command is None:
+                return jsonify({"ok": False, "error": "Desktop-Bruecke fehlt"}), 503
+            command.emit("stop", None)
+            return jsonify({"ok": True})
 
         @app.route("/api/cert")
         def cert_download():
@@ -984,6 +1177,57 @@ class WebBridge:
             self._on_camframe(data)
             return jsonify({"ok": True})
 
+        @app.route("/api/camera/frame.jpg", methods=["GET"])
+        def camera_frame():
+            """Letztes Handy-Kamerabild fuer die Desktop-Oberflaeche.
+
+            Die Frames kommen per WebSocket oder POST herein. Im Headless-/
+            Tauri-Modus gibt es kein sichtbares Qt-Fenster, deshalb holt sich
+            die Web-Oberflaeche das Bild hier ab.
+            """
+            if not self._check_auth():
+                return ("", 401)
+            if not self._cam_jpeg or time.monotonic() - self._cam_ts > 5.0:
+                return ("", 204)
+            return (self._cam_jpeg, 200, {
+                "Content-Type": "image/jpeg",
+                "Cache-Control": "no-store, max-age=0",
+            })
+
+        @app.route("/api/camera/stream.mjpg")
+        def camera_stream():
+            """MJPEG-Livestream der Handy-Kamera.
+
+            Ein einzelner HTTP-Stream statt Einzelbild-Polling: jeder neue
+            Frame geht sofort raus. Das nimmt die Wartezeit des 300-ms-Polls
+            und das Ruckeln durch Objekt-URLs heraus.
+            """
+            if not self._check_auth():
+                return ("", 401)
+
+            def generate():
+                last_ts = -1.0
+                idle_since = time.monotonic()
+                while True:
+                    data = self._cam_jpeg
+                    ts = self._cam_ts
+                    if data and ts != last_ts:
+                        last_ts = ts
+                        idle_since = time.monotonic()
+                        yield (b"--frame\r\nContent-Type: image/jpeg\r\n"
+                               b"Content-Length: " + str(len(data)).encode()
+                               + b"\r\n\r\n" + data + b"\r\n")
+                    elif time.monotonic() - idle_since > 8.0:
+                        # Kamera aus: Stream beenden, die UI fragt neu an.
+                        break
+                    time.sleep(0.01)
+
+            return app.response_class(
+                generate(),
+                mimetype="multipart/x-mixed-replace; boundary=frame",
+                headers={"Cache-Control": "no-store"},
+            )
+
         @app.route("/api/login", methods=["POST"])
         def login():
             ip = self._client_ip()
@@ -1033,6 +1277,7 @@ class WebBridge:
             text = str(data.get("text", "")).strip()[:4000]
             if not text:
                 return jsonify({"ok": False, "error": "leere Nachricht"}), 400
+            self._log_web_message("DU", text)
             preset = self._extract_preset(text)
             if preset is not None:
                 self._emit("user", text=text)
@@ -1138,7 +1383,9 @@ class WebBridge:
                 f.save(path)
             except Exception as exc:
                 return jsonify({"ok": False, "error": f"Speichern fehlgeschlagen: {exc}"}), 500
-            self._emit("user", text="[Sprachnachricht]")
+            # Kein Platzhalter-Event: die erkannte Nachricht wird gleich
+            # als einziges "user"-Event gesendet. Sonst stand jede
+            # Sprachnachricht doppelt im Chat.
             threading.Thread(
                 target=self._voice_in_thread, args=(path,), daemon=True
             ).start()
@@ -1671,6 +1918,7 @@ class WebBridge:
             if not text:
                 self._emit("error", text="Keine Sprache erkannt – bitte noch einmal.")
                 return
+            self._log_web_message("DU", text)
             self._emit("user", text=text)
             self._web_pending = True
             self.agent.submit(text, source="web")
@@ -1686,6 +1934,30 @@ class WebBridge:
     # ------------------------------------------------------------------
     # Chat-Verlauf fuer Erstladung
     # ------------------------------------------------------------------
+    @staticmethod
+    def _log_web_message(who: str, text: str) -> None:
+        """Schreibt Web-Nachrichten in dasselbe Tagesprotokoll wie die GUI.
+
+        Ohne das fehlten beim Neuladen alle vom Handy gesendeten Fragen und
+        nur die Jarvis-Antworten blieben stehen - das sah wie doppelte oder
+        verwaiste Nachrichten aus.
+        """
+        clean = (text or "").strip()
+        if not clean:
+            return
+        try:
+            from jarvis.config.settings import data_dir
+            import datetime
+
+            now = datetime.datetime.now()
+            folder = os.path.join(data_dir(), "chat_verlauf")
+            os.makedirs(folder, exist_ok=True)
+            path = os.path.join(folder, f"{now:%Y-%m-%d}.txt")
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(f"[{now:%H:%M:%S}] {who}: {clean}\n")
+        except Exception as exc:
+            log.warning("Web-Chat-Protokoll nicht schreibbar: %s", exc)
+
     def _read_chat_log(self) -> List[str]:
         try:
             from jarvis.config.settings import data_dir

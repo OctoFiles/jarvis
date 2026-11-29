@@ -11,11 +11,18 @@ from jarvis.utils.logger import log
 
 SAMPLE_RATE = 16000
 BLOCK_SIZE = 1024
+# Viele USB-/Realtek-Geraete koennen 16 kHz mono nicht oeffnen
+# (PaErrorCode -9997 "Invalid sample rate"). Deshalb in natives Formaten
+# aufnehmen und erst danach auf 16 kHz Mono heruntermischen.
+CAPTURE_ATTEMPTS = ((16000, 1), (48000, 1), (48000, 2), (44100, 1),
+                    (44100, 2), (32000, 1))
 LEVEL_HISTORY = 64
 CALIBRATION_BLOCKS = 15
 PRE_ROLL_BLOCKS = 32
 SPEECH_SCALE = 2.5
-SPEECH_THRESHOLD_FLOOR = 0.012
+# 0,003 statt 0,012: viele USB-Mikrofone liefern nur RMS 0,001-0,003, eine
+# hoehere Schwelle verschluckt die komplette Sprache.
+SPEECH_THRESHOLD_FLOOR = 0.003
 
 
 class MicUnavailableError(Exception):
@@ -31,6 +38,8 @@ class AudioRecorder:
         self._stream = None
         self._threshold: Optional[float] = None
         self._capturing = False
+        self._rate = SAMPLE_RATE
+        self._channels = 1
 
     @property
     def level_count(self) -> int:
@@ -53,33 +62,44 @@ class AudioRecorder:
             raise MicUnavailableError(
                 "Das Paket 'sounddevice' fehlt: pip install sounddevice"
             ) from exc
-        try:
-            self._stream = sd.InputStream(
-                samplerate=SAMPLE_RATE,
-                channels=1,
-                dtype="float32",
-                blocksize=BLOCK_SIZE,
-                device=self.device,
-                callback=self._callback,
-            )
-            self._stream.start()
-        except Exception as exc:
-            if self._stream is not None:
-                try:
-                    self._stream.close()
-                except Exception:
-                    log.warning("Audio-Stream konnte nicht geschlossen werden",
-                                exc_info=True)
+        last_error = None
+        for rate, channels in CAPTURE_ATTEMPTS:
+            try:
+                stream = sd.InputStream(
+                    samplerate=rate,
+                    channels=channels,
+                    dtype="float32",
+                    blocksize=BLOCK_SIZE,
+                    device=self.device,
+                    callback=self._callback,
+                )
+                stream.start()
+                self._stream = stream
+                self._rate = rate
+                self._channels = channels
+                if (rate, channels) != (SAMPLE_RATE, 1):
+                    log.info("Aufnahme laeuft auf %d Hz / %d Kanal (Umrechnung "
+                             "auf 16 kHz Mono)", rate, channels)
+                return
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
                 self._stream = None
-            log.exception("Mikrofon konnte nicht gestartet werden")
-            raise MicUnavailableError(
-                f"Mikrofon nicht verfuegbar. Ist ein Mikrofon angeschlossen und in Windows aktiviert? ({exc})"
-            ) from exc
+                continue
+        log.warning("Mikrofon konnte nicht gestartet werden (%s)", last_error)
+        raise MicUnavailableError(
+            "Mikrofon nicht verfuegbar. Ist ein Mikrofon angeschlossen und in "
+            f"Windows aktiviert? ({last_error})"
+        )
 
     def _callback(self, indata, frames, time_info, status) -> None:  # noqa: ARG002
         if status:
             log.debug("Audio-Status: %s", status)
-        rms = float(np.sqrt(np.mean(indata ** 2)) + 1e-9)
+        samples = np.asarray(indata, dtype=np.float32)
+        if samples.ndim == 2 and samples.shape[1] > 1:
+            samples = samples.mean(axis=1)
+        else:
+            samples = samples.reshape(-1)
+        rms = float(np.sqrt(np.mean(samples ** 2)) + 1e-9)
         with self._lock:
             self._levels.append(rms)
             if self._threshold is None and len(self._levels) >= CALIBRATION_BLOCKS:
@@ -91,7 +111,7 @@ class AudioRecorder:
             elif len(self._levels) >= LEVEL_HISTORY and max(self._levels) <= self._threshold:
                 self._capturing = False
                 self._frames = []
-            self._frames.append(indata.copy())
+            self._frames.append(samples.copy())
             if not self._capturing and len(self._frames) > PRE_ROLL_BLOCKS:
                 del self._frames[: len(self._frames) - PRE_ROLL_BLOCKS]
 
@@ -110,13 +130,28 @@ class AudioRecorder:
                 return np.zeros(0, dtype=np.float32)
             audio = np.concatenate(self._frames).reshape(-1).astype(np.float32)
             self._frames = []
-        return _condition_audio(audio)
+            rate = self._rate
+        return _condition_audio(_to_16k(audio, rate))
 
 
     def abort(self) -> None:
         with self._lock:
             self._frames = []
         self.stop()
+
+
+def _to_16k(audio: np.ndarray, rate: int) -> np.ndarray:
+    """Rechnet eine Mono-Aufnahme auf 16 kHz herunter (Whisper-Format)."""
+    if audio.size == 0 or rate == SAMPLE_RATE:
+        return audio
+    if rate % SAMPLE_RATE == 0:
+        return audio[:: rate // SAMPLE_RATE].copy()
+    target = max(1, int(round(audio.size * SAMPLE_RATE / rate)))
+    return np.interp(
+        np.linspace(0, audio.size - 1, target, dtype=np.float32),
+        np.arange(audio.size, dtype=np.float32),
+        audio,
+    ).astype(np.float32)
 
 
 def _condition_audio(audio: np.ndarray) -> np.ndarray:

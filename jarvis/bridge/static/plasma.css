@@ -1,0 +1,760 @@
+/* Desktop-Skin fuer das Tauri-Fenster: die alte Plasma-Oberflaeche.
+   Wird nur mit ?ui=plasma aktiviert; die Handy-Weboberflaeche bleibt unberuehrt. */
+
+body.plasma {
+  background: #050403;
+}
+
+body.plasma #app {
+  display: block;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+body.plasma .stage-halo {
+  display: none;
+}
+
+#plasmaCanvas {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+/* ---------- Kopfzeile ---------- */
+body.plasma header {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 22px 24px 0;
+  background: transparent;
+  border: 0;
+  backdrop-filter: none;
+  z-index: 5;
+}
+
+body.plasma .conn {
+  position: relative;
+  max-width: min(38vw, 440px);
+  padding-top: 13px;
+  color: #8a6c4a;
+  font-size: 8.5px;
+  letter-spacing: .6px;
+}
+
+body.plasma .conn::before {
+  content: "VERBINDUNG";
+  position: absolute;
+  top: 0;
+  left: 15px;
+  color: #6b4a2a;
+  font-size: 6.8px;
+  letter-spacing: 1.4px;
+}
+
+body.plasma .conn .status-dot {
+  width: 6px;
+  height: 6px;
+  margin-top: 2px;
+  background: #ffc46b;
+  box-shadow: 0 0 9px rgba(255, 196, 107, .45);
+}
+
+body.plasma .conn #statusText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.plasma .hero-status {
+  position: absolute;
+  left: 50%;
+  top: 24px;
+  transform: translateX(-50%);
+  color: #8a6c4a;
+  font-size: 8.5px;
+  letter-spacing: 2.6px;
+  font-weight: 600;
+}
+
+/* Mikrofon-Status direkt unter "STATUS · BEREIT" */
+.hero-mic { display: none; }
+
+body.plasma .hero-mic {
+  display: block;
+  position: absolute;
+  left: 50%;
+  top: 37px;
+  transform: translateX(-50%);
+  color: #39ff9e;
+  font-family: var(--mono, monospace);
+  font-size: 8px;
+  letter-spacing: 2px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: .85;
+}
+
+body.plasma .hero-mic.dead { color: #ff5468; }
+body.plasma .hero-mic.unknown { color: #8a6c4a; }
+
+body.plasma .model-chip {
+  padding-top: 0;
+  max-width: min(38vw, 440px);
+}
+
+body.plasma .model-chip .chip-caption {
+  color: #6b4a2a;
+  font-size: 6.8px;
+  letter-spacing: 1.4px;
+}
+
+body.plasma .model-chip .chip-value {
+  max-width: min(36vw, 420px);
+  color: #ff9a2e;
+  font-size: 9px;
+}
+
+/* ---------- Kern und Schnellmenue ---------- */
+#plasmaHit {
+  position: fixed;
+  left: 50%;
+  top: 48%;
+  width: var(--core-size, 360px);
+  height: var(--core-size, 360px);
+  transform: translate(-50%, -50%);
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  z-index: 4;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#plasmaHit:focus-visible {
+  outline: 1px solid rgba(255, 178, 62, .65);
+  outline-offset: 10px;
+}
+
+#plasmaMenu {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 8;
+}
+
+#plasmaMenu button {
+  position: absolute;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  transform: translate(-50%, -50%) scale(.55);
+  opacity: 0;
+  pointer-events: none;
+  border: 1px solid rgba(255, 154, 46, .62);
+  border-radius: 50%;
+  background: rgba(20, 12, 5, .94);
+  color: #ff9a2e;
+  font-family: "Segoe UI Symbol", "Segoe UI", sans-serif;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  transition: opacity .18s ease, transform .22s cubic-bezier(.22, 1, .36, 1), background .15s ease;
+}
+
+#plasmaMenu button:hover {
+  background: rgba(255, 154, 46, .22);
+  border-color: #ffb45c;
+  color: #fff3dc;
+}
+
+body.menu-open #plasmaMenu button {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+/* ---------- Verlauf als rechte Schublade ---------- */
+#plasmaScrim {
+  position: fixed;
+  inset: 0;
+  z-index: 18;
+  background: rgba(0, 0, 0, .36);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .2s ease;
+}
+
+body.drawer-open #plasmaScrim {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+#historyDrawer {
+  position: fixed;
+  top: 68px;
+  right: 24px;
+  bottom: 96px;
+  width: min(430px, calc(100vw - 48px));
+  display: flex;
+  flex-direction: column;
+  padding: 10px 8px 8px;
+  border: 1px solid rgba(255, 154, 46, .38);
+  border-radius: 18px;
+  background: rgba(10, 7, 5, .96);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .6), 0 0 38px rgba(255, 154, 46, .05);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(24px);
+  transition: opacity .2s ease, transform .24s cubic-bezier(.22, 1, .36, 1);
+  z-index: 20;
+}
+
+body.drawer-open #historyDrawer {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+#drawerHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 10px 9px;
+  color: #ff9a2e;
+  font-size: 8.5px;
+  letter-spacing: 2.8px;
+}
+
+#drawerClose {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: #c98a4e;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+#drawerClose:hover {
+  color: #ffe9c2;
+}
+
+body.plasma #historyDrawer #chat {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 8px 8px;
+  gap: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: #4a2a10 transparent;
+}
+
+body.plasma #historyDrawer .bubble {
+  max-width: 100%;
+  font-size: 13px;
+}
+
+body.plasma #historyDrawer .bubble.tool,
+body.plasma #historyDrawer .bubble.sys {
+  font-size: 11px;
+}
+
+body.plasma #historyDrawer .bubble-head {
+  padding-top: 7px;
+}
+
+/* ---------- Denkprozess ---------- */
+body.plasma #thoughtBar {
+  position: fixed;
+  top: 92px;
+  left: 24px;
+  width: min(300px, 28vw);
+  margin: 0;
+  border-color: rgba(255, 154, 46, .28);
+  background: rgba(14, 10, 6, .9);
+  z-index: 9;
+}
+
+/* ---------- Eingabe ---------- */
+body.plasma footer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 26px;
+  justify-content: center;
+  gap: 0;
+  padding: 0 24px;
+  background: transparent;
+  border: 0;
+  z-index: 7;
+}
+
+body.plasma footer .tools-btn {
+  display: none;
+}
+
+body.plasma .input-shell {
+  flex: 0 1 760px;
+  min-height: 54px;
+  padding: 5px 7px 5px 13px;
+  background: rgba(12, 9, 6, .93);
+  border: 1px solid rgba(255, 154, 46, .36);
+  border-radius: 28px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .25), 0 10px 40px rgba(0, 0, 0, .35);
+}
+
+body.plasma .input-shell:focus-within {
+  border-color: rgba(255, 154, 46, .82);
+  box-shadow: 0 0 0 3px rgba(255, 154, 46, .06), 0 0 28px rgba(255, 154, 46, .08);
+}
+
+body.plasma #input {
+  font-size: 14px;
+}
+
+body.plasma .input-shell .mic-btn,
+body.plasma .send-btn,
+body.plasma .history-btn {
+  width: 40px;
+  height: 40px;
+}
+
+/* Der alte Desktop-Eingang hatte links einen einfachen Amber-Punkt.
+   Der Knopf bleibt das Mikrofon, zeigt aber dieselbe ruhige Form. */
+body.plasma .input-shell .input-mic {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border-color: rgba(255, 154, 46, .18);
+  background: rgba(255, 154, 46, .08);
+  font-size: 0;
+}
+
+body.plasma .input-shell .input-mic::before {
+  content: "";
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ff9a2e;
+  box-shadow: 0 0 12px rgba(255, 154, 46, .55);
+}
+
+body.plasma .input-shell .input-mic.recording::before {
+  background: #ff5a4a;
+  box-shadow: 0 0 14px rgba(255, 90, 74, .65);
+}
+
+body.plasma .history-btn {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  margin-left: 2px;
+  border: 1px solid rgba(255, 154, 46, .32);
+  border-radius: 50%;
+  background: rgba(255, 154, 46, .06);
+  color: #ff9a2e;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+body.plasma .history-btn:hover {
+  background: rgba(255, 154, 46, .18);
+  border-color: #ffb45c;
+}
+
+/* Mobile-only Bedienelemente haben in der Desktop-App nichts zu suchen. */
+body.plasma #toolsPanel,
+body.plasma #screenPanel,
+body.plasma #camPanel {
+  display: none !important;
+}
+
+/* Ruhemodus: nur der Kern bleibt sichtbar. */
+body.plasma.zen header,
+body.plasma.zen footer,
+body.plasma.zen #thoughtBar,
+body.plasma.zen #historyDrawer,
+body.plasma.zen #plasmaScrim,
+body.plasma.zen #plasmaMenu,
+body.plasma.zen #confirmCard {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+body.plasma.zen #plasmaHit {
+  cursor: default;
+}
+
+/* ---------- Bestaetigung ---------- */
+body.plasma #confirmCard {
+  position: fixed;
+  left: 50%;
+  bottom: 102px;
+  width: min(430px, calc(100vw - 40px));
+  margin: 0;
+  transform: translateX(-50%);
+  z-index: 32;
+}
+
+@media (max-width: 720px) {
+  body.plasma .conn {
+    max-width: 42vw;
+  }
+  body.plasma .model-chip {
+    max-width: 36vw;
+  }
+  body.plasma .hero-status {
+    font-size: 7.5px;
+    letter-spacing: 1.7px;
+  }
+  body.plasma #historyDrawer {
+    right: 12px;
+    top: 60px;
+    bottom: 88px;
+    width: calc(100vw - 24px);
+  }
+  body.plasma footer {
+    bottom: 16px;
+    padding: 0 12px;
+  }
+}
+
+/* ---------- Tauri: Local/API, Systemdaten, Einstellungen ---------- */
+#plasmaMenu button[data-target="mode"] {
+  font-family: var(--mono, monospace);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: .4px;
+  color: #ffcf8a;
+}
+
+#desktopPanelScrim {
+  position: fixed;
+  inset: 0;
+  z-index: 24;
+  display: none;
+  background: rgba(3, 2, 1, .62);
+  backdrop-filter: blur(3px);
+}
+
+body.panel-open #desktopPanelScrim { display: block; }
+
+.desktop-panel {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 26;
+  width: min(720px, calc(100vw - 48px));
+  max-height: min(84vh, 760px);
+  overflow: auto;
+  padding: 0 22px 20px;
+  border: 1px solid rgba(255, 154, 46, .32);
+  border-radius: 14px;
+  background:
+    linear-gradient(180deg, rgba(28, 19, 11, .98), rgba(10, 7, 4, .99));
+  box-shadow: 0 30px 90px rgba(0, 0, 0, .7), 0 0 44px rgba(255, 122, 26, .08);
+  transform: translate(-50%, -48%) scale(.97);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .16s ease, transform .16s ease;
+}
+
+.desktop-panel.open {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+body.zen .desktop-panel,
+body.zen #desktopPanelScrim { display: none !important; }
+
+.desktop-panel-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 -22px 16px;
+  padding: 18px 22px 12px;
+  background: rgba(14, 10, 6, .97);
+  border-bottom: 1px solid rgba(255, 154, 46, .14);
+  color: #ffb35c;
+  font-family: var(--mono, monospace);
+  font-size: 11px;
+  letter-spacing: 2px;
+}
+
+.desktop-panel-head button {
+  width: 30px;
+  height: 30px;
+  border: 1px solid rgba(255, 154, 46, .25);
+  border-radius: 8px;
+  background: transparent;
+  color: #ffcf8a;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.desktop-panel-head button:hover { background: rgba(255, 154, 46, .12); }
+
+#desktopSettingsForm section {
+  padding: 14px 0 4px;
+  border-top: 1px solid rgba(255, 154, 46, .1);
+}
+
+#desktopSettingsForm section:first-of-type { border-top: 0; padding-top: 2px; }
+
+#desktopSettingsForm h3 {
+  margin: 0 0 10px;
+  color: #ff9a2e;
+  font-family: var(--mono, monospace);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 1.8px;
+}
+
+#desktopSettingsForm label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0 0 10px;
+  color: #b9a58f;
+  font-size: 11px;
+}
+
+#desktopSettingsForm label.desktop-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 9px;
+  color: #e0cdb8;
+}
+
+#desktopSettingsForm input:not([type="checkbox"]),
+#desktopSettingsForm select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 154, 46, .2);
+  border-radius: 7px;
+  outline: none;
+  background: rgba(0, 0, 0, .28);
+  color: #fff3e2;
+  font-family: inherit;
+  font-size: 12px;
+}
+
+#desktopSettingsForm input:focus,
+#desktopSettingsForm select:focus {
+  border-color: rgba(255, 154, 46, .65);
+  box-shadow: 0 0 0 2px rgba(255, 154, 46, .08);
+}
+
+#desktopSettingsForm input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: #ff9a2e;
+}
+
+.desktop-form-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 0 12px;
+}
+
+.desktop-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 154, 46, .16);
+}
+
+.desktop-form-actions button {
+  padding: 9px 16px;
+  border: 1px solid rgba(255, 154, 46, .3);
+  border-radius: 8px;
+  background: transparent;
+  color: #ffcf8a;
+  font-family: var(--mono, monospace);
+  font-size: 10px;
+  letter-spacing: .8px;
+  cursor: pointer;
+}
+
+.desktop-form-actions button[type="submit"] {
+  border-color: #ff9a2e;
+  background: #ff9a2e;
+  color: #1a0a02;
+  font-weight: 700;
+}
+
+.desktop-form-actions button:hover { filter: brightness(1.12); }
+
+.desktop-mic-test {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.desktop-mic-test button {
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 154, 46, .3);
+  border-radius: 8px;
+  background: transparent;
+  color: #ffcf8a;
+  font-family: var(--mono, monospace);
+  font-size: 10px;
+  letter-spacing: .8px;
+  cursor: pointer;
+}
+
+.desktop-mic-info {
+  color: #ffb35c;
+  font-size: 11px;
+}
+
+.desktop-mic-levels {
+  display: grid;
+  gap: 5px;
+  margin-top: 8px;
+  font-size: 11px;
+}
+
+.desktop-mic-level {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #ffcf8a;
+}
+
+.desktop-mic-level > span:first-child {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desktop-mic-level em {
+  font-style: normal;
+  opacity: .6;
+  font-variant-numeric: tabular-nums;
+}
+
+.desktop-mic-bar {
+  width: 70px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, .14);
+  overflow: hidden;
+}
+
+.desktop-mic-bar i {
+  display: block;
+  height: 100%;
+  background: #39ff9e;
+}
+
+.desktop-mic-level.dead .desktop-mic-bar i {
+  background: #ff5468;
+}
+
+.desktop-settings-info {
+  min-height: 16px;
+  margin: 10px 0 0;
+  color: #ffb35c;
+  font-size: 11px;
+  text-align: right;
+}
+
+.desktop-data-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.desktop-stat {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 13px;
+  border: 1px solid rgba(255, 154, 46, .12);
+  border-radius: 8px;
+  background: rgba(255, 154, 46, .035);
+}
+
+.desktop-stat span {
+  color: #9e8b76;
+  font-family: var(--mono, monospace);
+  font-size: 9px;
+  letter-spacing: 1.2px;
+}
+
+.desktop-stat strong {
+  overflow: hidden;
+  color: #ffe4c4;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 620px) {
+  .desktop-panel { width: calc(100vw - 20px); padding: 0 14px 16px; }
+  .desktop-panel-head { margin: 0 -14px 14px; padding: 14px; }
+  .desktop-data-grid { grid-template-columns: 1fr; }
+}
+
+.desktop-advanced-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+}
+
+@media (max-width: 620px) {
+  .desktop-advanced-fields { grid-template-columns: 1fr; }
+}
+
+#plasmaMenu button[data-target="voice"] {
+  font-size: 15px;
+}
+
+#phoneCam {
+  position: fixed;
+  left: 18px;
+  bottom: 18px;
+  width: min(300px, 34vw);
+  max-height: 40vh;
+  object-fit: cover;
+  border: 1px solid rgba(255, 154, 46, .5);
+  border-radius: 10px;
+  background: #000;
+  box-shadow: 0 10px 34px rgba(0, 0, 0, .55);
+  z-index: 7;
+  pointer-events: none;
+}
+
+#phoneCam[hidden] { display: none; }
+
+#plasmaMenu button[data-target="voice"].active {
+  border-color: rgba(126, 255, 162, .75);
+  color: #9dffb0;
+  box-shadow: 0 0 18px rgba(70, 255, 128, .28), inset 0 0 12px rgba(70, 255, 128, .1);
+}

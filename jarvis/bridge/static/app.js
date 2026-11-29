@@ -19,6 +19,9 @@ window.addEventListener("unhandledrejection", (e) => {
 let lastId = -1;
 let pendingConfirmKeys = new Set();
 let connected = false;
+let pollStarted = false;
+let sending = false;
+let pendingVoice = null;
 
 async function api(path, options) {
   const resp = await fetch(path, options);
@@ -46,12 +49,29 @@ function showLogin() {
   $("app").classList.add("hidden");
 }
 
-function enterApp() {
+async function enterApp() {
   $("login").classList.add("hidden");
   $("app").classList.remove("hidden");
+  // Der Verlauf wird zuerst geladen. Erst danach wird der Event-Zeiger auf
+  // den aktuellen Stand gesetzt: sonst erscheinen die letzten Nachrichten
+  // einmal aus dem Verlauf und noch einmal als Events.
+  lastId = -1;
+  $("chat").innerHTML = "";
   loadHello();
-  loadHistory();
-  poll();
+  await loadHistory();
+  await primeEvents();
+  loadTtsState();
+  if (!pollStarted) {
+    pollStarted = true;
+    poll();
+  }
+}
+
+async function primeEvents() {
+  try {
+    const d = await api("/api/events?since=-1");
+    lastId = Number(d.last_id) || 0;
+  } catch (_) { /* poll() versucht es erneut */ }
 }
 
 $("loginBtn").addEventListener("click", async () => {
@@ -76,14 +96,34 @@ $("pw").addEventListener("keydown", (e) => {
 function addBubble(kind, text, photo) {
   const el = document.createElement("div");
   el.className = "bubble " + kind;
-  if (text) el.textContent = text;
-  if (photo) {
-    const img = document.createElement("img");
-    img.className = "bubble-img";
-    img.src = photo;
-    img.alt = "Foto";
-    img.loading = "lazy";
-    el.appendChild(img);
+  if (kind === "user" || kind === "jarvis") {
+    // Wie am PC: Rolle und Uhrzeit als leise Kopfzeile ueber dem Text.
+    const head = document.createElement("div");
+    head.className = "bubble-head";
+    const name = document.createElement("span");
+    name.textContent = kind === "user" ? "DU" : "JARVIS";
+    const time = document.createElement("span");
+    time.className = "bubble-time";
+    time.textContent = new Date().toLocaleTimeString("de-DE", {
+      hour: "2-digit", minute: "2-digit",
+    });
+    head.appendChild(name);
+    head.appendChild(time);
+    el.appendChild(head);
+    const body = document.createElement("div");
+    body.className = "bubble-body";
+    if (text) body.textContent = text;
+    el.appendChild(body);
+    if (photo) {
+      const img = document.createElement("img");
+      img.className = "bubble-img";
+      img.src = photo;
+      img.alt = "Foto";
+      img.loading = "lazy";
+      body.appendChild(img);
+    }
+  } else {
+    if (text) el.textContent = text;
   }
   $("chat").appendChild(el);
   $("chat").scrollTop = $("chat").scrollHeight;
@@ -91,6 +131,10 @@ function addBubble(kind, text, photo) {
 }
 
 function loadHello() {
+  if (new URLSearchParams(location.search).get("ui") === "plasma") {
+    addBubble("jarvis", "Jarvis ist bereit. Tippe eine Nachricht oder sprich mit mir.");
+    return;
+  }
   const h = new Date().getHours();
   const greeting = h < 5 ? "Gute Nacht" : h < 11 ? "Guten Morgen" : h < 18 ? "Hallo" : "Guten Abend";
   addBubble("jarvis", greeting + ", ich bin von deinem Handy aus erreichbar.");
@@ -99,11 +143,16 @@ function loadHello() {
 async function loadHistory() {
   try {
     const d = await api("/api/history");
+    let lastKey = "";
     (d.entries || []).forEach((line) => {
       const m = line.match(/^\[[^\]]+\]\s+(DU|JARVIS|SYSTEM)[:\s](.*)$/);
       if (!m) return;
       const kind = m[1] === "DU" ? "user" : m[1] === "SYSTEM" ? "sys" : "jarvis";
       if (kind === "sys" && /\[Telegram\]|\[Web\]|\^[sz]\./.test(m[2])) return;
+      // Alte Verlaufsdateien koennen denselben Eintrag mehrfach enthalten.
+      const key = kind + "\u0000" + m[2];
+      if (key === lastKey) return;
+      lastKey = key;
       addBubble(kind, m[2]);
     });
   } catch (_) { /* egal */ }
@@ -114,15 +163,24 @@ async function poll() {
   while (true) {
     try {
       const d = await api("/api/events?since=" + lastId);
-      (d.events || []).forEach(handleEvent);
-      lastId = d.last_id || lastId;
+      (d.events || []).forEach((ev) => {
+        // Auch bei einem doppelten Poller wird jedes Event nur einmal gezeigt.
+        if (typeof ev.id === "number" && ev.id <= lastId) return;
+        handleEvent(ev);
+        if (typeof ev.id === "number") lastId = ev.id;
+      });
+      lastId = Math.max(lastId, Number(d.last_id) || 0);
       connected = true;
       $("statusDot").className = "status-dot online";
       $("statusText").textContent = "Verbunden";
+      if (!$("heroStatus").textContent.includes("DENKT")) {
+        $("heroStatus").textContent = "STATUS \u00b7 BEREIT";
+      }
     } catch (e) {
       connected = false;
       $("statusDot").className = "status-dot";
       $("statusText").textContent = "Offline";
+      $("heroStatus").textContent = "STATUS \u00b7 OFFLINE";
       await sleep(2000);
     }
     await sleep(900);
@@ -132,6 +190,10 @@ async function poll() {
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
 function handleEvent(ev) {
+  if (pendingVoice && (ev.type === "user" || ev.type === "error")) {
+    pendingVoice.remove();
+    pendingVoice = null;
+  }
   switch (ev.type) {
     case "user": startThinking(); addBubble("user", ev.text, ev.photo); break;
     case "thought": showThought(ev.text); break;
@@ -146,13 +208,7 @@ function handleEvent(ev) {
       showConfirm(ev);
       break;
     case "audio":
-      if (ev.url) {
-        try {
-          const audio = new Audio(ev.url);
-          audio.preload = "auto";
-          audio.play().catch(() => {});
-        } catch (_) { /* Wiedergabe nicht verfuegbar */ }
-      }
+      if (ev.url) playJarvisAudio(ev.url);
       break;
     case "system":
       if (ev.text) addBubble("sys", ev.text);
@@ -160,11 +216,89 @@ function handleEvent(ev) {
   }
 }
 
+/* ---------- Sprachausgabe im Browser ---------- */
+// Mobile Browser blockieren Audio ohne vorherige Beruehrung. Ein einziges
+// Audio-Element wird beim ersten Tippen freigeschaltet und danach fuer alle
+// Antworten wiederverwendet.
+const SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+const jarvisAudio = new Audio();
+jarvisAudio.preload = "auto";
+let pendingAudioUrl = null;
+let audioUnlocked = false;
+
+function showAudioHint() {
+  const hint = $("audioHint");
+  if (hint) hint.classList.remove("hidden");
+}
+
+function hideAudioHint() {
+  const hint = $("audioHint");
+  if (hint) hint.classList.add("hidden");
+}
+
+function playJarvisAudio(url) {
+  pendingAudioUrl = url;
+  try {
+    jarvisAudio.pause();
+    jarvisAudio.src = url;
+    jarvisAudio.volume = 1;
+    const p = jarvisAudio.play();
+    if (p && p.then) {
+      p.then(() => { pendingAudioUrl = null; hideAudioHint(); })
+        .catch(() => showAudioHint());
+    }
+  } catch (_) {
+    showAudioHint();
+  }
+}
+
+function unlockJarvisAudio() {
+  if (audioUnlocked) return;
+  audioUnlocked = true;
+  if (pendingAudioUrl) {
+    playJarvisAudio(pendingAudioUrl);
+    return;
+  }
+  try {
+    // Leeres WAV im selben Element freischalten; danach darf es auch
+    // spaeter ohne erneuten Tippen abspielen (iOS/Android).
+    jarvisAudio.src = SILENT_WAV;
+    jarvisAudio.volume = 0;
+    const p = jarvisAudio.play();
+    if (p && p.then) {
+      p.then(() => {
+        jarvisAudio.pause();
+        jarvisAudio.currentTime = 0;
+        jarvisAudio.volume = 1;
+      }).catch(() => {});
+    }
+  } catch (_) { /* naechster Tipp versucht es erneut */ }
+}
+
+document.addEventListener("pointerdown", unlockJarvisAudio, { once: true, capture: true });
+document.addEventListener("touchstart", unlockJarvisAudio, { once: true, capture: true });
+$("audioHint").addEventListener("click", () => {
+  unlockJarvisAudio();
+  if (pendingAudioUrl) playJarvisAudio(pendingAudioUrl);
+});
+jarvisAudio.addEventListener("playing", () => {
+  document.body.classList.add("speaking");
+});
+["ended", "pause", "error"].forEach((name) => {
+  jarvisAudio.addEventListener(name, () => {
+    document.body.classList.remove("speaking");
+  });
+});
+jarvisAudio.addEventListener("ended", () => { pendingAudioUrl = null; });
+
 /* ---------- Denkprozess (oben unter der Kopfzeile) ---------- */
 let thoughtHideTimer = null;
 let thoughtPinned = false;
 
 function startThinking() {
+  document.body.classList.add("thinking");
+  const hero = $("heroStatus");
+  if (hero) hero.textContent = "STATUS \u00b7 DENKT NACH";
   const bar = $("thoughtBar");
   if (!bar) return;
   clearTimeout(thoughtHideTimer);
@@ -188,6 +322,9 @@ function showThought(text) {
 }
 
 function finishThinking() {
+  document.body.classList.remove("thinking");
+  const hero = $("heroStatus");
+  if (hero) hero.textContent = "STATUS \u00b7 BEREIT";
   const bar = $("thoughtBar");
   if (!bar) return;
   bar.classList.remove("pending");
@@ -236,16 +373,22 @@ async function answerConfirm(approve) {
 }
 
 /* ---------- Senden ---------- */
-function doSend() {
+async function doSend() {
   const text = $("input").value.trim();
-  if (!text || connected === false && $("input").value) return;
-  if (!text) return;
+  if (!text || sending) return;
+  sending = true;
   $("input").value = "";
-  api("/api/send", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text }),
-  }).catch((e) => addBubble("tool", "Fehler beim Senden: " + e.message));
+  try {
+    await api("/api/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+  } catch (e) {
+    addBubble("tool", "Fehler beim Senden: " + e.message);
+  } finally {
+    sending = false;
+  }
 }
 $("send").addEventListener("click", doSend);
 $("input").addEventListener("keydown", (e) => {
@@ -300,12 +443,24 @@ $("photoInput").addEventListener("change", async () => {
 
 /* ---------- Sprachnachricht ---------- */
 let mediaRec = null;
+let recStream = null;
 let recChunks = [];
 let recActive = false;
+let recStarting = false;
+let recTimer = null;
 
 function recState(active) {
   recActive = active;
+  document.body.classList.toggle("recording", active);
   $("micBtn").classList.toggle("recording", active);
+}
+
+function stopRecTracks() {
+  if (recStream) {
+    recStream.getTracks().forEach((t) => t.stop());
+    recStream = null;
+  }
+  if (recTimer) { clearTimeout(recTimer); recTimer = null; }
 }
 
 async function toggleRec() {
@@ -313,48 +468,85 @@ async function toggleRec() {
     if (mediaRec && mediaRec.state !== "inactive") mediaRec.stop();
     return;
   }
-  if (!mediaRec) {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      addBubble("tool",
-        "Aufnahme direkt im Browser braucht eine HTTPS-Verbindung. " +
-        "Tippe stattdessen auf das 📎-Symbol und waehle eine Sprachmemo-Audiodatei aus.");
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"]
-        .find((t) => MediaRecorder.isTypeSupported(t));
-      mediaRec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-      mediaRec.ondataavailable = (e) => { if (e.data.size) recChunks.push(e.data); };
-      mediaRec.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop());
-        recState(false);
-        const type = mediaRec.mimeType || "audio/webm";
-        const blob = new Blob(recChunks, { type });
-        recChunks = [];
-        uploadVoice(blob);
-      };
-      mediaRec.onerror = () => {
-        recState(false);
-        addBubble("tool", "Aufnahme-Fehler");
-      };
-    } catch (e) {
-      addBubble("tool", "Mikrofon nicht erreichbar: " + e.message);
-      return;
-    }
+  if (recStarting) return;
+  if (!window.MediaRecorder || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    addBubble("tool", "Dieser Browser kann keine Sprache aufnehmen. " +
+      "Nutze das Buegelklammer-Symbol und waehle eine Audiodatei.");
+    return;
   }
-  recChunks = [];
-  mediaRec.start();
-  recState(true);
+  if (!window.isSecureContext) {
+    addBubble("tool", "Das Mikrofon braucht eine sichere HTTPS-Verbindung. " +
+      "Nutze die Tailscale-Adresse (gueltiges Zertifikat), nicht die lokale IP.");
+    return;
+  }
+  recStarting = true;
+  try {
+    // Jede Aufnahme bekommt einen frischen Stream und Recorder. Einmal
+    // gestoppte Tracks lassen sich nicht wiederverwenden - genau daran
+    // scheiterte die zweite Sprachaufnahme auf dem Handy.
+    recStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true },
+    });
+    const types = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"];
+    const mime = types.find((t) => {
+      try { return MediaRecorder.isTypeSupported(t); } catch (_) { return false; }
+    });
+    const rec = new MediaRecorder(recStream, mime ? { mimeType: mime } : undefined);
+    mediaRec = rec;
+    recChunks = [];
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) recChunks.push(e.data); };
+    rec.onstop = () => {
+      const type = rec.mimeType || "audio/webm";
+      const blob = new Blob(recChunks, { type });
+      recChunks = [];
+      stopRecTracks();
+      mediaRec = null;
+      recState(false);
+      if (blob.size) uploadVoice(blob, voiceFilename(type));
+    };
+    rec.onerror = () => {
+      stopRecTracks();
+      mediaRec = null;
+      recState(false);
+      addBubble("tool", "Aufnahme-Fehler");
+    };
+    rec.start();
+    recState(true);
+    // Notbremse: nie laenger als 60 Sekunden am Stueck aufnehmen.
+    recTimer = setTimeout(() => {
+      if (mediaRec && mediaRec.state === "recording") mediaRec.stop();
+    }, 60000);
+  } catch (e) {
+    stopRecTracks();
+    mediaRec = null;
+    recState(false);
+    addBubble("tool", "Mikrofon nicht erreichbar: " + (e.message || e.name || e));
+  } finally {
+    recStarting = false;
+  }
+}
+
+function voiceFilename(type) {
+  const t = String(type || "").toLowerCase();
+  if (t.includes("mp4")) return "voice.m4a";
+  if (t.includes("ogg")) return "voice.ogg";
+  return "voice.webm";
 }
 
 async function uploadVoice(blob, filename) {
+  if (pendingVoice) pendingVoice.remove();
+  pendingVoice = addBubble("sys", "Sprachnachricht wird erkannt ...");
+  pendingVoice.classList.add("pending");
   const fd = new FormData();
-  fd.append("audio", blob, filename || "voice.webm");
+  fd.append("audio", blob, filename || voiceFilename(blob.type));
   try {
     const resp = await fetch("/api/voice", { method: "POST", body: fd });
-    if (!resp.ok) addBubble("tool", "Sprach-Fehler: " + (resp.statusText || resp.status));
+    if (!resp.ok) {
+      if (pendingVoice) { pendingVoice.remove(); pendingVoice = null; }
+      addBubble("tool", "Sprach-Fehler: " + (resp.statusText || resp.status));
+    }
   } catch (e) {
+    if (pendingVoice) { pendingVoice.remove(); pendingVoice = null; }
     addBubble("tool", "Sprach-Fehler: " + e.message);
   }
 }
@@ -372,10 +564,22 @@ $("micBtn").addEventListener("click", toggleRec);
 
 /* ---------- Sprachausgabe an/aus ---------- */
 let webTts = true;
+function updateTtsButton() {
+  $("ttsBtn").classList.toggle("muted", !webTts);
+  $("ttsBtn").title = webTts ? "Sprachausgabe an" : "Sprachausgabe aus";
+}
+
+async function loadTtsState() {
+  try {
+    const v = await api("/api/tts/voice");
+    webTts = v.enabled !== false;
+    updateTtsButton();
+  } catch (_) { /* egal */ }
+}
+
 $("ttsBtn").addEventListener("click", async () => {
   webTts = !webTts;
-  $("ttsBtn").textContent = webTts ? "🔊" : "🔇";
-  $("ttsBtn").classList.toggle("muted", !webTts);
+  updateTtsButton();
   try {
     await api("/api/set_tts", {
       method: "POST",
@@ -392,12 +596,8 @@ setInterval(async () => {
     connected = true;
     $("statusDot").className = h.busy ? "status-dot busy" : "status-dot online";
     $("statusText").textContent = h.busy ? "Denkt nach ..." : "Verbunden";
-    if (h.model) {
-      const cur = $("modelName").textContent;
-      if (!cur.split(" ").includes(h.model)) {
-        $("modelName").textContent = cur ? cur + " " + h.model : h.model;
-      }
-    }
+    $("heroStatus").textContent = h.busy ? "STATUS \u00b7 DENKT NACH" : "STATUS \u00b7 BEREIT";
+    if (h.model) $("modelName").textContent = h.model;
   } catch (_) { /* egal */ }
 }, 3000);
 
@@ -957,7 +1157,7 @@ document.querySelectorAll(".remote-quick button").forEach((b) => {
 
 /* ---------- Handy-Kamera an PC senden (Handy -> PC) ---------- */
 let camStream = null, camTimer = null, camInflight = 0, camWs = null;
-const CAM_MAX_INFLIGHT = 6;
+const CAM_MAX_INFLIGHT = 1;
 function camToken() {
   const m = document.cookie.split("; ").find((c) => c.startsWith("jarvis_web="));
   return m ? decodeURIComponent(m.split("=")[1]) : "";
@@ -1002,17 +1202,17 @@ $("camBtn").addEventListener("click", async () => {
   $("camPanel").classList.remove("hidden");
   $("camBtn").classList.add("recording");
   openCamWs();
-  camTimer = setInterval(uploadCamFrame, 140);
+  camTimer = setInterval(uploadCamFrame, 100);
 });
 async function uploadCamFrame() {
   if (camInflight >= CAM_MAX_INFLIGHT) return;
   camInflight++;
   try {
     if (!camVideo.videoWidth) return;
-    const w = 720, h = Math.round(camVideo.videoHeight * (w / camVideo.videoWidth));
+    const w = 640, h = Math.round(camVideo.videoHeight * (w / camVideo.videoWidth));
     camCanvas.width = w; camCanvas.height = h;
     camCanvas.getContext("2d").drawImage(camVideo, 0, 0, w, h);
-    const blob = await new Promise((res) => camCanvas.toBlob(res, "image/jpeg", 0.72));
+    const blob = await new Promise((res) => camCanvas.toBlob(res, "image/jpeg", 0.6));
     if (!blob) return;
     if (camWs && camWs.readyState === 1) {
       camWs.send(await blob.arrayBuffer());
@@ -1031,6 +1231,8 @@ async function fetchVoices() {
   try {
     const v = await api("/api/tts/voice");
     $("vEngine").value = v.engine || "edge";
+    webTts = v.enabled !== false;
+    updateTtsButton();
     vEdgeVoices = v.edge_voices || [];
     vPiperVoices = v.piper_voices || [];
     const e = $("vEdge");
@@ -1104,8 +1306,7 @@ $("vTest").addEventListener("click", async () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text: "Hallo, so klingt meine neue Stimme." }),
     });
-    const a = new Audio(r.url);
-    a.play().catch(() => { $("vInfo").textContent = "Bitte Lautstaerke erhoehen."; });
+    playJarvisAudio(r.url);
   } catch (e) {
     $("vInfo").textContent = e.message;
   }

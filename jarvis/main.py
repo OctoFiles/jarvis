@@ -34,6 +34,8 @@ _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
+_HEADLESS = False
+
 from PySide6.QtCore import QLockFile, Qt  # noqa: E402
 from PySide6.QtGui import QFont  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
@@ -45,6 +47,8 @@ from jarvis.utils.logger import log  # noqa: E402
 def _excepthook(exc_type, exc_value, exc_tb) -> None:
     log.critical("Unbehandelter Fehler", exc_info=(exc_type, exc_value, exc_tb))
     try:
+        if _HEADLESS:
+            return
         box = QMessageBox()
         box.setIcon(QMessageBox.Critical)
         box.setWindowTitle("Jarvis \u2013 Unerwarteter Fehler")
@@ -99,10 +103,21 @@ def _acquire_instance_lock(app: QApplication, notify: bool = True):
 
 
 def main() -> int:
+    global _HEADLESS
+    # Die Tauri-Huelle startet nur den Kern; das sichtbare Fenster ist die
+    # WebView. Offscreen verhindert ein zweites Qt-Fenster und blendet die
+    # transparenten Desktop-Overlays aus (dafuer gibt es bereits Guards).
+    _HEADLESS = (
+        any(arg == "--headless" for arg in sys.argv[1:])
+        or os.environ.get("JARVIS_HEADLESS") == "1"
+    )
+    if _HEADLESS:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     # Optionaler Startschalter fuer den Satelliten-Server (Laptop-Client).
     if any(arg in ("--satellite", "-s") for arg in sys.argv[1:]):
         os.environ["JARVIS_SATELLITE"] = "1"
-    app = QApplication(sys.argv)
+    app = QApplication([sys.argv[0]] if _HEADLESS else sys.argv)
+    app.setQuitOnLastWindowClosed(not _HEADLESS)
     app.setApplicationName("Jarvis")
     # Fusion als Basis: einheitliches Zeichnen auf allen Windows-Versionen,
     # das Stylesheet uebernimmt danach die gesamte Optik.
@@ -112,15 +127,17 @@ def main() -> int:
     app.setFont(QFont("Segoe UI Variable Text", 10))
     app.setStyleSheet(DARK_STYLESHEET)
 
-    _instance_lock, _instance_ok = _acquire_instance_lock(app)
+    _instance_lock, _instance_ok = _acquire_instance_lock(app, notify=not _HEADLESS)
     if not _instance_ok:
         return 0
 
     from jarvis.gui.main_window import MainWindow
 
     window = MainWindow()
-    window.show()
-    log.info("Jarvis gestartet")
+    if not _HEADLESS:
+        window.show()
+    else:
+        log.info("Jarvis gestartet (headless, Web-Bridge)")
     return app.exec()
 
 

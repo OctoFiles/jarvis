@@ -3,28 +3,41 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#0d1117">
+<meta name="theme-color" content="#050403">
 <title>Jarvis</title>
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/plasma.css">
 <link rel="manifest" href="/static/manifest.json">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
 </head>
 <body>
 <div id="login" class="hidden">
   <div class="login-card">
-    <div class="orb-logo"></div>
+    <img class="app-logo" src="/static/icon-192.png" alt="Jarvis">
     <h1>Jarvis</h1>
-    <input type="password" id="pw" placeholder="Passwort" autocomplete="current-password">
-    <button id="loginBtn">Verbinden</button>
+    <p class="login-sub">LOKALER KI-ASSISTENT</p>
+    <label class="login-label" for="pw">PIN</label>
+    <input type="password" id="pw" placeholder="PIN eingeben" autocomplete="current-password">
+    <button id="loginBtn">Entsperren</button>
     <p id="loginErr" class="err"></p>
   </div>
 </div>
 
 <div id="app" class="hidden">
+  <div class="stage-halo" aria-hidden="true"></div>
+
   <header>
-    <div class="status-dot" id="statusDot"></div>
-    <span id="statusText">Verbinde ...</span>
-    <span class="spacer"></span>
-    <span class="model" id="modelName"></span>
+    <div class="conn">
+      <span class="status-dot" id="statusDot"></span>
+      <span id="statusText">Verbinde ...</span>
+    </div>
+    <div class="hero-status" id="heroStatus">STATUS &middot; BEREIT</div>
+    <div class="hero-mic" id="heroMic" title="Mikrofon-Status">MIKRO &middot; PR&Uuml;FE ...</div>
+    <div class="model-chip">
+      <span class="chip-caption">MODELL</span>
+      <span class="chip-value model" id="modelName">&ndash;</span>
+    </div>
   </header>
 
   <div id="thoughtBar" class="hidden">
@@ -38,15 +51,26 @@
 
   <div id="chat"></div>
 
+  <button id="audioHint" class="hidden" title="Ton aktivieren">
+    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3l4-3.5v12l-4-3.5H4z"/><path d="M15 9a4 4 0 0 1 0 6"/><path d="M17.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+    <span>Ton antippen</span>
+  </button>
+
   <div id="screenPanel" class="hidden">
     <div class="screen-head">
       <span>PC-Bildschirm</span>
-      <button id="remoteBtn" title="Live-Steuerung ein/aus">&#129302;</button>
-      <button id="screenBig" title="GroSS anzeigen">&#9974;</button>
-      <button id="screenClose" title="Schließen">&#10005;</button>
+      <button id="remoteBtn" class="head-btn" title="Live-Steuerung ein/aus">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 3 6.5 17 2.3-7.2L21 10.5z"/></svg>
+      </button>
+      <button id="screenBig" class="head-btn" title="Groß anzeigen">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H4v5"/><path d="M15 4h5v5"/><path d="M15 20h5v-5"/><path d="M9 20H4v-5"/></svg>
+      </button>
+      <button id="screenClose" class="head-btn" title="Schließen">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12"/><path d="m18 6-12 12"/></svg>
+      </button>
     </div>
     <div id="screenGrip" title="Nach oben ziehen = groesser, antippen = 2x">
-      <span class="grip-dots">&#8942;&#8942;</span>
+      <span class="grip-bar"></span>
       <span id="screenGripLabel">Zoom 1.0x</span>
     </div>
     <div id="screenWrap">
@@ -78,22 +102,38 @@
   <div id="camPanel" class="hidden">
     <div class="screen-head">
       <span>Handy-Kamera</span>
-      <button id="camClose" title="Schließen">&#10005;</button>
+      <button id="camClose" class="head-btn" title="Schließen">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12"/><path d="m18 6-12 12"/></svg>
+      </button>
     </div>
     <video id="camPreview" autoplay playsinline muted></video>
   </div>
 
   <div id="toolsPanel" class="hidden">
-    <label class="photo-btn" for="photoInput" title="Bild senden">&#128444;</label>
-    <input type="file" id="photoInput" accept="image/*" capture="environment" hidden>
-    <button id="micBtn" class="mic-btn" title="Sprachnachricht aufnehmen">&#127908;</button>
-    <button id="audioBtn" class="mic-btn" title="Sprachmemo anhängen">&#128206;</button>
+    <label class="photo-btn" for="photoInput" title="Bild senden">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="m4 17 5-5 3.5 3.5L16 12l4 4"/></svg>
+    </label>
+    <input type="file" id="photoInput" accept="image/*" hidden>
+    <button id="audioBtn" class="mic-btn" title="Sprachmemo anhängen">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4"/><path d="M8 7v10"/><path d="M12 4v16"/><path d="M16 8v8"/><path d="M20 10v4"/></svg>
+    </button>
     <input type="file" id="audioInput" accept="audio/*" hidden>
-    <button id="ttsBtn" class="mic-btn" title="Sprachausgabe an/aus">&#128266;</button>
-    <button id="voiceBtn" class="mic-btn" title="Stimme aendern">&#127925;</button>
-    <button id="screenBtn" class="mic-btn" title="PC-Bildschirm ansehen">&#128421;</button>
-    <button id="camBtn" class="mic-btn" title="Handy-Kamera an PC senden">&#127909;</button>
-    <button id="wolBtn" class="mic-btn" title="PC wecken (Wake on LAN)">&#9215;</button>
+    <button id="ttsBtn" class="mic-btn" title="Sprachausgabe an/aus">
+      <svg class="ico ico-sound" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3l4-3.5v12l-4-3.5H4z"/><path d="M15 9a4 4 0 0 1 0 6"/><path d="M17.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+      <svg class="ico ico-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3l4-3.5v12l-4-3.5H4z"/><path d="m15.5 9.5 5 5"/><path d="m20.5 9.5-5 5"/></svg>
+    </button>
+    <button id="voiceBtn" class="mic-btn" title="Stimme aendern">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/></svg>
+    </button>
+    <button id="screenBtn" class="mic-btn" title="PC-Bildschirm ansehen">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="12.5" rx="2"/><path d="M9 20.5h6"/><path d="M12 16.5v4"/></svg>
+    </button>
+    <button id="camBtn" class="mic-btn" title="Handy-Kamera an PC senden">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5A2 2 0 0 1 5.5 6.5h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2z"/><path d="m15.5 10.5 5-2.5v8l-5-2.5"/></svg>
+    </button>
+    <button id="wolBtn" class="mic-btn" title="PC wecken (Wake on LAN)">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v8"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/></svg>
+    </button>
   </div>
 
   <div id="voicePanel" class="hidden">
@@ -125,13 +165,24 @@
     </div>
   </div>
 
-<footer>
-    <button id="toolsBtn" class="mic-btn tools-btn" title="Weitere Funktionen">&#9776;</button>
-    <input type="text" id="input" placeholder="Nachricht an Jarvis ..." autocomplete="off">
-    <button id="send" class="send-btn">Senden</button>
+  <footer>
+    <button id="toolsBtn" class="tools-btn" title="Weitere Funktionen" aria-label="Weitere Funktionen">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>
+    </button>
+    <div class="input-shell">
+      <button id="micBtn" class="mic-btn input-mic" title="Sprachnachricht aufnehmen" aria-label="Sprachnachricht aufnehmen">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/><path d="M12 17v4"/><path d="M8.5 21h7"/></svg>
+      </button>
+      <input type="text" id="input" placeholder="Sag oder schreibe etwas ..." autocomplete="off">
+      <button id="send" class="send-btn" title="Senden" aria-label="Senden">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5.5 11.5 6.5-6.5 6.5 6.5"/></svg>
+      </button>
+    </div>
   </footer>
 </div>
 
+<script src="/static/plasma.js"></script>
+<script src="/static/desktop-controls.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

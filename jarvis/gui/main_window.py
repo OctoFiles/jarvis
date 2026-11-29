@@ -124,6 +124,8 @@ class MainWindow(QMainWindow):
     chat_system = Signal(str, bool)   # text, error
     chat_jarvis = Signal(str)
     runtime_setting = Signal(str, object)
+    # Desktop-Befehle aus der Tauri/Web-Schicht werden im GUI-Thread ausgefuehrt.
+    desktop_command = Signal(str, object)
     fastpath_done = Signal()
     # Wird von Worker-Threads emittiert (via ``_finish_fastpath``), wenn der
     # Fastpath-Watchdog im GUI-Thread starten muss. Verbunden mit einem
@@ -254,6 +256,7 @@ class MainWindow(QMainWindow):
         # selbst aendert. Ueber QueuedConnection sicher im GUI-Thread ausfuehren.
         from jarvis.tools import settings_tools
         self.runtime_setting.connect(self._apply_runtime_setting, Qt.QueuedConnection)
+        self.desktop_command.connect(self._on_desktop_command, Qt.QueuedConnection)
         self._live_hook_keys = (
             "tts_volume", "tts_rate", "tts_voice_id", "tts_enabled",
             "piper_voice", "tts_engine", "tts_edge_voice", "kokoro_voice",
@@ -272,6 +275,7 @@ class MainWindow(QMainWindow):
         self._conn_retry.timeout.connect(self.run_connection_check)
         self._tts_warned = False
         self._base_status = "Bereit"
+        self._voice_state = "off"
         self._orb_flags = {"listening": False, "thinking": False, "speaking": False}
         # Der Ruhemodus blendet Spalten aus. Der echte Sichtbarkeitszustand
         # wird hier festgehalten, weil nach einem Tray-Show die Spalten sonst
@@ -1775,6 +1779,12 @@ class MainWindow(QMainWindow):
         else:
             self.voice.stop_listening()
 
+    def _restart_voice(self) -> None:
+        """Startet die Sprachsteuerung mit den neuen Wake-/Mikrofonwerten."""
+        if getattr(self, "_closing", False):
+            return
+        self.voice_toggle.setChecked(True)
+
     def _on_voice_toggle(self, checked: bool) -> None:
         if checked:
             if self.mic_button.isChecked():
@@ -2511,6 +2521,22 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
+    def _add_user_message(self, text: str) -> None:
+        """Zeigt die Aeusserung im Qt-Chat UND in der Web-/Tauri-Oberflaeche.
+
+        Der Qt-Chat ist im Headless-Modus unsichtbar. Ohne das Event fehlten
+        gesprochene Saetze in der Tauri-Ansicht, waehrend die Antwort erschien.
+        """
+        self.chat.add_user_message(text)
+        bridge = getattr(self, "webbridge", None)
+        if bridge is None:
+            return
+        try:
+            bridge._emit("user", text=text)
+        except Exception:
+            log.debug("User-Event fuer die Web-Oberflaeche fehlgeschlagen",
+                      exc_info=True)
+
     def _on_transcript(self, text: str) -> None:
         # Stopp-Befehl auch waehrend des Sprechens/Verarbeitens auswerten.
         # Auch kurz NACH einem Barge-In: dort sind TTS/Agent bereits
@@ -2520,26 +2546,26 @@ class MainWindow(QMainWindow):
                 recent_interrupt or self.tts.is_speaking()
                 or self.agent.is_busy or self.voice.output_playing):
             # Auch den gesprochenen Stopp-Befehl im Protokoll zeigen.
-            self.chat.add_user_message(text)
+            self._add_user_message(text)
             self._handle_stop_command(text)
             return
         # Keine Inhaltspruefung: alles Gesprochene wird verarbeitet;
         # das Gespraechsende steuert allein das 6-Sekunden-Stille-Timeout.
         if self.agent.is_busy:
             # Gesagtes trotzdem protokollieren/anzeigen.
-            self.chat.add_user_message(text)
+            self._add_user_message(text)
             self.chat.add_system_message(
                 "Jarvis verarbeitet noch eine Anfrage \u2013 einen Moment.", error=False
             )
             return
         if self._fastpath_busy:
-            self.chat.add_user_message(text)
+            self._add_user_message(text)
             self.chat.add_system_message(
                 "Jarvis f\u00fchrt noch einen Schnellbefehl aus \u2013 einen Moment.",
                 error=False,
             )
             return
-        self.chat.add_user_message(text)
+        self._add_user_message(text)
         self._fastpath_busy = True
         self.send_button.setEnabled(False)
         # Timer/Erinnerung: komplett lokal, kein LLM
@@ -2650,6 +2676,7 @@ class MainWindow(QMainWindow):
         self.agent.submit(text)
 
     def _on_voice_state(self, state: str) -> None:
+        self._voice_state = state
         if state == "listening":
             self._cancel_stt_idle_unload()
             self._orb_flags["listening"] = True
@@ -2768,6 +2795,9 @@ class MainWindow(QMainWindow):
             button.blockSignals(False)
         self.voice_toggle.setToolTip("Sprachsteuerung starten")
         self._schedule_stt_idle_unload()
+        if getattr(self, "_restart_voice_after_stop", False):
+            self._restart_voice_after_stop = False
+            QTimer.singleShot(250, self._restart_voice)
         if self._pending_whisper_change:
             self._pending_whisper_change = False
             self._apply_whisper_settings()
@@ -2935,6 +2965,108 @@ class MainWindow(QMainWindow):
         self.agent.clear_history()
         self.chat.clear_chat()
         self.chat.add_jarvis_message("Verlauf gel\u00f6scht. Wie kann ich helfen?")
+
+    # ------------------------------------------------------------------
+    # Desktop-Bruecke fuer die Tauri-Oberflaeche
+    def _on_desktop_command(self, command: str, payload=None) -> None:
+        """Fuehrt Befehle der Tauri-UI thread-sicher im GUI-Thread aus."""
+        try:
+            if command == "set_mode":
+                self._set_llm_mode(str(payload or ""))
+            elif command == "clear_history":
+                self._clear_conversation()
+            elif command == "stop":
+                self._handle_stop_command("stopp")
+            elif command == "set_voice":
+                self._set_desktop_voice(bool(payload))
+            elif command == "apply_settings":
+                self._apply_desktop_settings(dict(payload or {}))
+        except Exception:
+            log.exception("Desktop-Befehl %s fehlgeschlagen", command)
+
+    def _set_desktop_voice(self, enabled: bool) -> None:
+        """Schaltet die dauerhafte Sprachsteuerung aus der Tauri-Leiste."""
+        if enabled:
+            if not self.voice_toggle.isChecked():
+                self.voice_toggle.setChecked(True)
+            elif not self.voice.is_listening():
+                self.voice.start_continuous()
+            self.voice_toggle.setToolTip("Sprachsteuerung stoppen")
+        else:
+            if self.voice_toggle.isChecked():
+                self.voice_toggle.setChecked(False)
+            else:
+                self.voice.stop_listening()
+            self.voice_toggle.setToolTip("Sprachsteuerung starten")
+
+    def _apply_desktop_settings(self, values: dict) -> None:
+        """Uebernimmt Einstellungen aus der Tauri-UI ohne den Qt-Dialog."""
+        forbidden = {"web_password", "telegram_bot_token", "satellite_token"}
+        valid = set(getattr(self.settings, "__dataclass_fields__", {}))
+        edited = {
+            key: value for key, value in values.items()
+            if key in valid and key not in forbidden
+        }
+        if "api_key" in edited and not str(edited.get("api_key") or "").strip():
+            edited.pop("api_key")
+        if not edited:
+            return
+
+        mode = edited.pop("llm_mode", None)
+        if mode and str(mode) != self.settings.llm_mode:
+            self._set_llm_mode(str(mode))
+
+        # Nur echte Aenderungen zaehlen: Das Panel schickt beim Speichern
+        # immer alle Felder mit, auch unveraenderte.
+        wake_keys = (
+            "wake_word_enabled", "wake_word", "wake_threshold",
+            "mic_device_name", "mic_device_index",
+        )
+        wake_changed = any(
+            key in edited and getattr(self.settings, key) != edited[key]
+            for key in wake_keys
+        )
+
+        self.settings.update(**edited)
+        self.settings.save()
+
+        # Client/Registry nach Modell- oder API-Aenderungen neu aufbauen.
+        self.client = self._make_client()
+        self.agent.client = self.client
+        setter = getattr(self.client, "set_cancel_event", None)
+        if callable(setter) and getattr(self.agent, "_cancel", None) is not None:
+            setter(self.agent._cancel)
+        self.registry.settings = self.settings
+
+        for key in edited:
+            try:
+                self._apply_runtime_setting(key, getattr(self.settings, key))
+            except Exception:
+                log.debug("Live-Anwendung von %s fehlgeschlagen", key, exc_info=True)
+
+        if any(k in edited for k in (
+                "whisper_model", "whisper_device", "whisper_compute",
+                "allow_downloads")):
+            if self.voice.is_listening():
+                self._pending_whisper_change = True
+            else:
+                self._apply_whisper_settings()
+
+        if wake_changed and self.voice.is_listening():
+            # Der VoiceController liest diese Werte nur beim Start seines
+            # Threads. Ohne Neustart wuerde ein geaendertes Wake-Word erst
+            # beim naechsten Programmstart wirken.
+            self._restart_voice_after_stop = True
+            self.voice.stop_listening()
+
+        if "autostart" in edited:
+            if not set_autostart(bool(self.settings.autostart)):
+                self.chat.add_system_message(
+                    "Autostart konnte nicht gesetzt werden.", error=True)
+
+        self._sync_mode_actions()
+        self.chat.add_system_message("Einstellungen gespeichert.")
+        self.run_connection_check()
 
     # ------------------------------------------------------------------
     def open_settings(self) -> None:

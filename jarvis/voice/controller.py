@@ -16,10 +16,13 @@ import numpy as np
 from PySide6.QtCore import QThread, Signal
 
 from jarvis.utils.logger import log
-from jarvis.voice.recorder import AudioRecorder, MicUnavailableError, SAMPLE_RATE
+from jarvis.voice.recorder import (
+    AudioRecorder, MicUnavailableError, SAMPLE_RATE, _condition_audio,
+)
+from jarvis.voice import mic_select
 from jarvis.voice.stt import Transcriber, TranscriberError
 
-FOLLOWUP_WINDOW_SECONDS = 6.0   # Mikrofon bleibt nach jeder Antwort so lange offen
+FOLLOWUP_WINDOW_SECONDS = 8.0   # Mikrofon bleibt nach jeder Antwort so lange offen
 ANSWER_DONE_TIMEOUT_SECONDS = 180.0  # Sicherheitsnetz, falls die GUI nicht meldet
 BARGE_IN_FRAMES = 6             # ~0.3 s kontinuierliche Sprache = Unterbrechung
 # Ende der Aeusserung (VAD-Nachlauf). 1,2 s waren zu knapp: wer mitten im
@@ -249,6 +252,8 @@ class VoiceController(QThread):
         # True nur waehrend einer AKTIVEN AUDIOAUSGABE (TTS/Ack-Sound):
         # in dieser Phase laeuft das Barge-In-VAD (Unterbrechung).
         self.output_playing = False
+        # Live-Pegel 0..1 fuer die Oberflaeche (Kern-Pulsieren).
+        self._level = 0.0
         # Setzt die GUI, sobald eine Antwort inkl. Vorlesen abgeschlossen ist;
         # danach oeffnet sich das 6-Sekunden-Follow-up-Fenster.
         self.answer_done_event = threading.Event()
@@ -313,6 +318,7 @@ class VoiceController(QThread):
                     device=None if device < 0 else device,
                     threshold=float(getattr(self._settings, "wake_threshold", 0.5)),
                     allow_downloads=bool(getattr(self._settings, "allow_downloads", False)),
+                    device_name=str(getattr(self._settings, "mic_device_name", "") or ""),
                 )
             except Exception as exc:
                 log.warning("Hotword-Gate nicht verfuegbar (%s) - "
@@ -330,13 +336,30 @@ class VoiceController(QThread):
     def _run_gated(self, gate) -> None:
         """Standby mit Hotword-Gate: STT/LLM laufen nur nach Detektion."""
         log.info("Sprachsteuerung im Hotword-Standby (openWakeWord)")
+        # Das Gate fuer die Weboberflaeche sichtbar machen (Live-Pegel).
+        self._gate = gate
         try:
             while self._enabled:
                 # STANDBY: exklusiv aufs Wake Word lauschen (Low-CPU,
                 # kein Whisper/STT, kein LLM).
+                # Pegel zuruecksetzen: sonst liefert die Oberflaeche den
+                # letzten Aufnahmewert weiter und der Kern pulsiert, obwohl
+                # Jarvis nur noch auf das Wake-Word wartet.
+                self._level = 0.0
                 self.state_changed.emit("standby")
                 try:
                     gate.start()
+                    self._active_mic = gate.active_device
+                    label = gate.device_label or f"Index {gate.active_device}"
+                    self._mic_label = label
+                    self._mic_signal_ok = bool(gate.signal_ok)
+                    if gate.signal_ok:
+                        log.info("Mikrofon aktiv: %s", label)
+                        self.info_message.emit(f"Mikrofon: {label}")
+                    else:
+                        self.info_message.emit(
+                            "Kein Mikrofon-Signal - bitte Mikrofon anschliessen "
+                            "oder am Headset entsperren")
                     triggered = gate.wait_for_trigger(lambda: self._enabled)
                     if not triggered or not self._enabled:
                         break
@@ -356,7 +379,10 @@ class VoiceController(QThread):
                 time.sleep(0.3)
                 self._wait_while_suppressed()
 
-                status, audio = self._capture(FOLLOWUP_WINDOW_SECONDS)
+                # Gate schliessen: WDM-KS-Geraete erlauben keinen zweiten
+                # Stream, sonst verstummt das Gate und die Standby-Pruefung
+                # haelt das Mikrofon faelschlich fuer tot.
+                status, audio = self._capture_command(gate)
                 if status == "abort" or not self._enabled:
                     break
                 if status == "timeout":
@@ -384,7 +410,7 @@ class VoiceController(QThread):
                     if not self._enabled:
                         break
                     self._wait_while_suppressed()
-                    status, audio = self._capture(FOLLOWUP_WINDOW_SECONDS)
+                    status, audio = self._capture_command(gate)
                     if status == "abort" or not self._enabled:
                         return
                     if status == "timeout":
@@ -693,21 +719,25 @@ class VoiceController(QThread):
     def _strip_wake_from_command(self, text: str) -> str:
         wake_word = getattr(self._settings, "wake_word", "jarvis") or "jarvis"
         if contains_wake_word(text, wake_word):
-            remainder = strip_wake_word(text, wake_word)
-            return remainder if remainder else text
+            # Nur das Wake-Word ohne Befehl -> leere Eingabe. Frueher wurde
+            # dann "Hey Jarvis." selbst ans LLM geschickt.
+            return strip_wake_word(text, wake_word).strip()
         return text
 
     def _run_classic(self) -> None:
-        """Alter Modus: jede Aeusserung wird transkribiert und geprueft."""
+        """Dauermodus: jedes Mikrofon-Ereignis wird transkribiert und geprueft."""
+        log.info("Sprachsteuerung im Dauermodus (ohne Wake-Word)")
         log.info("Sprachsteuerung gestartet (Modus: %s, Wake-Word: %s)",
                  "einmalig" if self._once_mode else "dauerhaft",
                  getattr(self._settings, "wake_word_enabled", True))
         self._armed = False
         try:
             while self._enabled:
-                status, audio = self._capture(None)
-                if status != "ok" or not self._enabled:
+                status, audio = self._safe_capture(None)
+                if status == "abort" or not self._enabled:
                     break
+                if status == "timeout":
+                    continue
                 text = self._transcribe(audio)
                 if not self._enabled:
                     break
@@ -738,7 +768,9 @@ class VoiceController(QThread):
         """Wendet Wake-Word-Regeln an. Gibt den Befehl oder None zurueck."""
         wake_enabled = bool(getattr(self._settings, "wake_word_enabled", True))
         if self._once_mode or not wake_enabled:
-            return text
+            # Dauermodus: alles ist ein Befehl. Ein eventuell mitgesprochenes
+            # "Hey Jarvis" wird trotzdem entfernt.
+            return self._strip_wake_from_command(text)
 
         wake_word = getattr(self._settings, "wake_word", "jarvis") or "jarvis"
 
@@ -759,6 +791,109 @@ class VoiceController(QThread):
         return text
 
     # ------------------------------------------------------------------
+    def _capture_command(self, gate):
+        """Nimmt den Befehl auf - bevorzugt direkt aus dem Gate-Audiostream.
+
+        Das Gate hoert bereits auf genau dem Mikrofon, das das Wake-Word
+        erkannt hat. Ein zweiter Stream auf demselben Geraet (WDM-KS) liefert
+        oft nur Stille, deshalb wird hier derselbe Audiostream weiterbenutzt.
+        """
+        if getattr(gate, "has_stream", lambda: False)():
+            return self._capture_from_gate(gate, FOLLOWUP_WINDOW_SECONDS)
+        gate.pause()
+        try:
+            return self._safe_capture(FOLLOWUP_WINDOW_SECONDS)
+        finally:
+            if self._enabled:
+                gate.resume()
+
+    def _capture_from_gate(self, gate, speech_window: Optional[float] = None):
+        """VAD-Aufnahme auf den 16-kHz-Frames des Wake-Gates."""
+        frames = []
+        had_voice = False
+        # Vorlauf: bereits gepufferte Frames enthalten den Befehlsbeginn.
+        while len(frames) < 12:
+            frame = gate.read_frame(timeout=0.02)
+            if frame is None:
+                break
+            frames.append(frame)
+            pre_rms = float(np.sqrt(np.mean(
+                (frame.astype(np.float32) / 32768.0) ** 2)))
+            if pre_rms > 0.002:
+                had_voice = True
+
+        self.state_changed.emit("listening")
+        tolerance = self._pause_tolerance()
+        max_seconds = 15.0
+        started = time.monotonic()
+        last_voice = started
+        # Selbstregelnde Sprachschwelle. Frueher galt das MINIMUM der
+        # letzten ~3 s als Grundrauschen; ein einzelnes zufaellig stilles
+        # Frame zog die Schwelle unter das Raumrauschen. Dann galt jedes
+        # Luefterrauschen als Sprache, die Aufnahme lief bis zum 20-s-Limit
+        # und Jarvis wirkte, als wuerde er 20 s auf Stille warten.
+        # Jetzt: 25%-Perzentil als Rauschen, absoluter Boden und - sobald
+        # Sprache erkannt wurde - eine Schwelle relativ zum Sprachpegel.
+        recent: "deque[float]" = deque(maxlen=40)
+        speech_level = 0.0
+
+        while self._enabled:
+            frame = gate.read_frame(timeout=0.1)
+            now = time.monotonic()
+            if frame is not None:
+                frames.append(frame)
+                rms = float(np.sqrt(np.mean(
+                    (frame.astype(np.float32) / 32768.0) ** 2)))
+                recent.append(rms)
+                ordered = sorted(recent)
+                noise = (ordered[len(ordered) // 4]
+                         if len(ordered) >= 8 else 0.0008)
+                threshold = max(0.0015, noise * 2.0)
+                if speech_level > 0.0:
+                    # Nach dem ersten Sprachframe muss der Pegel deutlich
+                    # unter das erreichte Sprachniveau fallen. Damit endet
+                    # die Aufnahme auch bei gleichmaessigem Raumrauschen.
+                    threshold = max(threshold, speech_level * 0.2)
+                self._level = min(1.0, rms / max(threshold * 6.0, 0.0008))
+                self.level_updated.emit(rms)
+                if rms > threshold:
+                    last_voice = now
+                    had_voice = True
+                    speech_level = max(speech_level, rms)
+            # Erst stoppen, wenn wirklich Ruhe ist - nie mitten im Satz.
+            if now - last_voice >= tolerance and now - started > 1.0:
+                break
+            if now - started >= max_seconds:
+                break
+
+        if not frames or not had_voice:
+            # Niemand hat gesprochen -> zurueck in den Standby, statt endlos
+            # weiter aufzunehmen und Stille zu transkribieren.
+            return ("timeout", None)
+        audio = _condition_audio(
+            np.concatenate(frames).astype(np.float32) / 32768.0)
+        self.state_changed.emit("transcribing")
+        if audio.size < SAMPLE_RATE // 2:
+            return ("timeout", None)
+        log.info("Aufnahme (Gate): %.1f s Audio", audio.size / SAMPLE_RATE)
+        return ("ok", audio)
+
+    # ------------------------------------------------------------------
+    def _safe_capture(self, speech_window: Optional[float] = None):
+        """_capture, aber ein Mikrofonfehler beendet nicht die Sprachsteuerung.
+
+        Vorher bedeutete ein einziger fehlgeschlagener Aufnahmeversuch, dass
+        der gesamte Standby-Thread starb und die Steuerung aus blieb.
+        """
+        try:
+            return self._capture(speech_window)
+        except MicUnavailableError as exc:
+            log.warning("Aufnahme fehlgeschlagen (%s) - Standby laeuft weiter", exc)
+            self.info_message.emit(
+                "Aufnahme fehlgeschlagen - Mikrofon wird neu gesucht ...")
+            time.sleep(1.0)
+            return ("timeout", None)
+
     def _capture(self, speech_window: Optional[float] = None):
         """VAD-Aufnahme ohne Phrasen-Limit.
 
@@ -772,8 +907,22 @@ class VoiceController(QThread):
           "timeout" - Sprachfenster abgelaufen ohne Sprachbeginn
           "abort"   - Sprachsteuerung wurde beendet
         """
-        device = int(getattr(self._settings, "mic_device_index", -1))
-        recorder = AudioRecorder(device=None if device < 0 else device)
+        # Immer das GERAET DES GATES nehmen: die Windows-Indizes aendern
+        # sich, und das Gate waehlt bei Bedarf ein anderes Mikrofon.
+        device = getattr(getattr(self, "_gate", None), "active_device", None)
+        if device is None:
+            device = getattr(self, "_active_mic", None)
+        if device is None:
+            # Auch im Dauermodus den Namen aufloesen statt blind den
+            # Windows-Index zu nehmen (der zeigt nach dem Umstecken falsch).
+            device = mic_select.resolve_index(
+                str(getattr(self._settings, "mic_device_name", "") or ""),
+                int(getattr(self._settings, "mic_device_index", -1)))
+            if device is not None:
+                self._active_mic = device
+        if device is None:
+            device = int(getattr(self._settings, "mic_device_index", -1))
+        recorder = AudioRecorder(device=None if int(device) < 0 else int(device))
         recorder.start()
         self.state_changed.emit("listening")
 
@@ -793,9 +942,10 @@ class VoiceController(QThread):
                 return ("timeout", None)
 
             level = recorder.read_level()
+            self._level = min(1.0, level * 8.0)
             self.level_updated.emit(level)
             if threshold is None and recorder.level_count >= CALIBRATION_BLOCKS:
-                threshold = max(0.012, recorder.noise_floor() * 3.5)
+                threshold = max(0.003, recorder.noise_floor() * 2.5)
             if threshold is not None and level > threshold:
                 had_speech = True
                 break
@@ -808,6 +958,7 @@ class VoiceController(QThread):
                 recorder.abort()
                 return ("abort", None)
             level = recorder.read_level()
+            self._level = min(1.0, level * 8.0)
             self.level_updated.emit(level)
             if threshold is not None and level > threshold:
                 had_speech = True
