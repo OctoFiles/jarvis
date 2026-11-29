@@ -206,26 +206,10 @@ def _find_client_json(raw: str) -> str:
 
 
 def _import_client_json(raw: str):
-    """Uebernimmt Client-ID/Secret aus der Google-JSON in den Tresor."""
-    path = _find_client_json(str(raw or "").strip().strip('"'))
-    if not path:
-        return False, (f"Die Datei '{raw}' habe ich nicht gefunden. Nenne den "
-                       "vollen Pfad, z.B. C:\\Users\\<du>\\Downloads\\"
-                       "client_secret_....json")
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError) as exc:
-        return False, f"Die Datei '{os.path.basename(path)}' ist nicht lesbar: {exc}"
-    block = data.get("installed") or data.get("web") or {}
-    client_id = str(block.get("client_id") or "").strip()
-    client_secret = str(block.get("client_secret") or "").strip()
-    if not (client_id and client_secret):
-        return False, (f"In '{os.path.basename(path)}' fehlen client_id/"
-                       "client_secret - ist das die OAuth-Client-JSON?")
-    secrets_store.set_value("GOOGLE_CLIENT_ID", client_id)
-    secrets_store.set_value("GOOGLE_CLIENT_SECRET", client_secret)
-    return True, f"Client-ID und Secret aus '{os.path.basename(path)}' uebernommen."
+    """Uebernimmt Client-ID/Secret - gemeinsam mit allen Google-Werkzeugen."""
+    from jarvis import google_oauth as oauth
+    ok, msg, _kind = oauth.import_client_json(str(raw or ""))
+    return ok, msg
 
 
 def _login_step(client_json: str = ""):
@@ -235,6 +219,11 @@ def _login_step(client_json: str = ""):
         if not ok:
             return False, msg
         note = msg + " "
+    # Mit einem Desktop-Client laeuft der gemeinsame Browser-Login (alle
+    # Dienste, alle Scopes) statt des begrenzten Geraetecodes.
+    from jarvis import google_oauth as oauth
+    if oauth.client_kind() == "desktop":
+        return oauth.login(scopes=oauth.SCOPES_FULL)
     client_id, client_secret = _client()
     missing = []
     if not client_id:
