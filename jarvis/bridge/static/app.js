@@ -23,6 +23,32 @@ let pollStarted = false;
 let sending = false;
 let pendingVoice = null;
 
+/* ---------- Statuszeile oben (live) ----------
+   Der Sprachzustand kommt im 120-ms-Takt aus desktop-controls.js (Tauri-Ansicht
+   mit ui=plasma). Dadurch steht "HOERT ZU" schon beim Wake-Word da und nicht
+   erst beim naechsten 3-s-Poll; ohne diesen Hook bleibt es beim Busy-Polling. */
+let voiceState = "off";
+let busyState = false;
+
+function renderHero() {
+  const hero = $("heroStatus");
+  if (!hero) return;
+  let text = "STATUS \u00b7 BEREIT";
+  if (!connected) text = "STATUS \u00b7 OFFLINE";
+  else if (voiceState === "listening") text = "STATUS \u00b7 H\u00d6RT ZU";
+  else if (voiceState === "transcribing") text = "STATUS \u00b7 VERSTEHE ...";
+  else if (voiceState === "speaking") text = "STATUS \u00b7 SPRICHT ...";
+  else if (voiceState === "thinking") text = "STATUS \u00b7 DENKE NACH ...";
+  else if (busyState) text = "STATUS \u00b7 DENKT NACH";
+  hero.textContent = text;
+}
+
+window.jarvisVoiceState = (state, busy) => {
+  voiceState = state || "off";
+  busyState = Boolean(busy);
+  renderHero();
+};
+
 async function api(path, options) {
   const resp = await fetch(path, options);
   if (resp.status === 401) {
@@ -173,14 +199,12 @@ async function poll() {
       connected = true;
       $("statusDot").className = "status-dot online";
       $("statusText").textContent = "Verbunden";
-      if (!$("heroStatus").textContent.includes("DENKT")) {
-        $("heroStatus").textContent = "STATUS \u00b7 BEREIT";
-      }
+      renderHero();
     } catch (e) {
       connected = false;
       $("statusDot").className = "status-dot";
       $("statusText").textContent = "Offline";
-      $("heroStatus").textContent = "STATUS \u00b7 OFFLINE";
+      renderHero();
       await sleep(2000);
     }
     await sleep(900);
@@ -297,8 +321,8 @@ let thoughtPinned = false;
 
 function startThinking() {
   document.body.classList.add("thinking");
-  const hero = $("heroStatus");
-  if (hero) hero.textContent = "STATUS \u00b7 DENKT NACH";
+  busyState = true;
+  renderHero();
   const bar = $("thoughtBar");
   if (!bar) return;
   clearTimeout(thoughtHideTimer);
@@ -323,8 +347,8 @@ function showThought(text) {
 
 function finishThinking() {
   document.body.classList.remove("thinking");
-  const hero = $("heroStatus");
-  if (hero) hero.textContent = "STATUS \u00b7 BEREIT";
+  busyState = false;
+  renderHero();
   const bar = $("thoughtBar");
   if (!bar) return;
   bar.classList.remove("pending");
@@ -597,7 +621,8 @@ setInterval(async () => {
     connected = true;
     $("statusDot").className = h.busy ? "status-dot busy" : "status-dot online";
     $("statusText").textContent = h.busy ? "Denkt nach ..." : "Verbunden";
-    $("heroStatus").textContent = h.busy ? "STATUS \u00b7 DENKT NACH" : "STATUS \u00b7 BEREIT";
+    busyState = Boolean(h.busy);
+    renderHero();
     if (h.model) $("modelName").textContent = h.model;
   } catch (_) { /* egal */ }
 }, 3000);

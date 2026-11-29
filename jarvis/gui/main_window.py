@@ -2709,6 +2709,15 @@ class MainWindow(QMainWindow):
             self._cancel_stt_idle_unload()
             self._orb_flags["thinking"] = True
             self._set_status("Transkribiere ...")
+        elif state == "thinking":
+            self._orb_flags["listening"] = False
+            self._orb_flags["thinking"] = True
+            self._set_status("Denke nach ...")
+        elif state == "speaking":
+            self._orb_flags["listening"] = False
+            self._orb_flags["thinking"] = False
+            self._orb_flags["speaking"] = True
+            self._set_status("\U0001f50a Jarvis spricht ...")
         elif state == "standby":
             self._orb_flags["listening"] = False
             self._orb_flags["thinking"] = False
@@ -2850,10 +2859,16 @@ class MainWindow(QMainWindow):
         if speaking:
             # Audioausgabe aktiv: Barge-In-VAD scharf schalten.
             self.voice.output_playing = True
+            # Auch der Web-Status oben soll "spricht" anzeigen statt weiter
+            # "verstehe ..." aus der Transkription stehen zu lassen.
+            self._voice_state = "speaking"
             self._set_status("\U0001f50a Jarvis spricht ...")
         else:
             self.voice.output_playing = False
             self.voice.clear_spoken_text()
+            # "spricht" nicht stehen lassen: sonst bliebe die Statuszeile oben
+            # nach einer getippten Antwort fuer immer bei "SPRICHT ...".
+            self._voice_state = ("standby" if self._voice_active() else "off")
             self._set_status(self._base_status)
             # Antwort vollstaendig abgespielt -> jetzt erst 6-s-Timer starten.
             self._signal_answer_done()

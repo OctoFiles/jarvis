@@ -374,6 +374,10 @@ class VoiceController(QThread):
                 # Gate-Stream BLEIBT offen, damit Barge-In (waehrend der
                 # Antwort) die Mikrofon-Frames mitnutzen kann.
                 self.wake_detected.emit()
+                # Sofort sichtbar "hoert zu": die Oberflaeche soll schon mit
+                # dem Wake-Word umschalten, nicht erst wenn die Aufnahme nach
+                # dem Bestaetigungs-Sound wirklich laeuft.
+                self.state_changed.emit("listening")
                 # Kurze Pause: Bestaetigungs-Sound nicht mitaufnehmen; die
                 # GUI schaltet suppress_input bis zum Sound-Ende.
                 time.sleep(0.3)
@@ -398,6 +402,7 @@ class VoiceController(QThread):
                 # danach startet das 6-s-Fenster neu.
                 self.answer_done_event.clear()
                 self.transcript_ready.emit(command)
+                self.state_changed.emit("thinking")
 
                 # Follow-up-Schleife: nach jeder abgeschlossenen Antwort
                 # bleibt das Mikrofon fuer genau 6 Sekunden offen. Der Timer
@@ -421,6 +426,7 @@ class VoiceController(QThread):
                         # Timer-Reset fuer die neue Frage (siehe oben).
                         self.answer_done_event.clear()
                         self.transcript_ready.emit(text)
+                        self.state_changed.emit("thinking")
                 # Zurueck in den Hotword-Standby
 
         except MicUnavailableError as exc:
@@ -709,6 +715,7 @@ class VoiceController(QThread):
             self._last_question_text = command
             self.answer_done_event.clear()
             self.transcript_ready.emit(command)
+            self.state_changed.emit("thinking")
         except Exception:
             log.exception("Barge-In-Nachverarbeitung fehlgeschlagen")
 

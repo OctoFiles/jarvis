@@ -1079,7 +1079,21 @@ class WebBridge:
             level = float(getattr(voice, "_level", 0.0) or 0.0)
             if state != "listening":
                 level = 0.0
-            return jsonify({"ok": True, "level": level, "state": state})
+            gate = getattr(voice, "_gate", None)
+            signal_ok = bool(getattr(voice, "_mic_signal_ok", False))
+            if gate is not None and bool(
+                    getattr(gate, "has_stream", lambda: False)()):
+                signal_ok = True
+            # Dieser Endpunkt wird im 120-ms-Takt abgefragt. Darum liefert er
+            # den Sprachzustand gleich mit: die Statuszeile oben schaltet so
+            # beim Wake-Word sofort um statt erst beim naechsten 3-s-Poll.
+            return jsonify({
+                "ok": True, "level": level, "state": state,
+                "voice_active": bool(getattr(
+                    voice, "is_listening", lambda: False)()),
+                "mic_signal_ok": signal_ok,
+                "busy": bool(self.agent.is_busy),
+            })
 
         @app.route("/api/desktop/mic", methods=["GET"])
         def desktop_mic():

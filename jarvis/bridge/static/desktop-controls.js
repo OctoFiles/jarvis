@@ -213,6 +213,27 @@
     }
   }
 
+  function updateMicState(state, active, signalOk) {
+    const badge = $("heroMic");
+    if (!badge) return;
+    if (!active) {
+      badge.textContent = "STIMME \u00b7 AUS";
+      badge.className = "hero-mic unknown";
+    } else if (state === "listening") {
+      badge.textContent = "MIKRO \u00b7 H\u00d6RT ZU";
+      badge.className = "hero-mic";
+    } else if (state === "transcribing") {
+      badge.textContent = "MIKRO \u00b7 VERSTEHE ...";
+      badge.className = "hero-mic";
+    } else if (signalOk) {
+      badge.textContent = "MIKRO \u00b7 BEREIT";
+      badge.className = "hero-mic";
+    } else {
+      badge.textContent = "MIKRO \u00b7 KEIN SIGNAL";
+      badge.className = "hero-mic dead";
+    }
+  }
+
   /* Mikrofon-Status direkt unter dem Hero-Status anzeigen. */
   function updateMicBadge(data) {
     const badge = $("heroMic");
@@ -222,22 +243,7 @@
     badge.title = label
       ? `Mikrofon: ${label}`
       : "Kein Mikrofon erkannt";
-    if (!data.voice_active) {
-      badge.textContent = "STIMME \u00b7 AUS";
-      badge.className = "hero-mic unknown";
-    } else if (data.voice_state === "listening") {
-      badge.textContent = "MIKRO \u00b7 H\u00d6RT ZU";
-      badge.className = "hero-mic";
-    } else if (data.voice_state === "transcribing") {
-      badge.textContent = "MIKRO \u00b7 VERSTEHE ...";
-      badge.className = "hero-mic";
-    } else if (mic.signal_ok) {
-      badge.textContent = "MIKRO \u00b7 BEREIT";
-      badge.className = "hero-mic";
-    } else {
-      badge.textContent = "MIKRO \u00b7 KEIN SIGNAL";
-      badge.className = "hero-mic dead";
-    }
+    updateMicState(data.voice_state, data.voice_active, mic.signal_ok);
   }
 
   async function toggleMode() {
@@ -520,6 +526,12 @@
       const response = await fetch("/api/desktop/level", { cache: "no-store" });
       if (!response.ok) return;
       const data = await response.json();
+      // Statuszeile + Mikro-Badge live nachziehen: der 3-s-Poll von
+      // /api/desktop/state war fuer "Hey Jarvis" viel zu traege.
+      if (typeof window.jarvisVoiceState === "function") {
+        window.jarvisVoiceState(data.state, data.busy);
+      }
+      updateMicState(data.state, data.voice_active, data.mic_signal_ok);
       const listening = data.state === "listening";
       document.body.classList.toggle("voice-live", listening);
       if (!listening) {
