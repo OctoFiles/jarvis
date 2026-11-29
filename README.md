@@ -304,8 +304,19 @@ Den ganzen Ordner `dist\Jarvis` weitergeben/kopieren (nicht nur die EXE).
 Für Desktop/Autostart eine Verknüpfung zur EXE anlegen oder in Jarvis unter
 **⚙ Einstellungen → Autostart** aktivieren.
 
-> Fertige Windows-Builds werden bei jedem Push auf `main` automatisch als
-> GitHub-Release erzeugt: <https://github.com/OctoFiles/jarvis/releases>.
+### Fertige Windows-App (Release-ZIP)
+
+Jeder Push auf `main` erzeugt automatisch ein Release:
+<https://github.com/OctoFiles/jarvis/releases>
+
+Das ZIP `Jarvis-vX.Y.Z-windows-x64.zip` enthält:
+
+- `Jarvis.exe` – das **Tauri-Fenster** (startet ohne Konsole)
+- `jarvis-backend.exe` + `_internal\` – das Python-Backend im Hintergrund
+
+Entpacken, `Jarvis.exe` starten – das Fenster startet das Backend selbst und
+verbindet sich, sobald es bereit ist. Python muss nicht installiert werden.
+Die Daten (Config, Logs, Modelle) landen danach in `JarvisData\` neben der EXE.
 
 ---
 

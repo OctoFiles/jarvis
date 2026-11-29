@@ -52,7 +52,7 @@ jobs:
           fi
 
   windows-build:
-    name: Windows-EXE bauen
+    name: Windows-App bauen (Tauri + Backend)
     needs: source-release
     runs-on: windows-latest
     steps:
@@ -75,14 +75,21 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install --no-cache-dir -r requirements.txt
 
-      - name: EXE bauen
+      - name: Backend bauen (Python)
         shell: cmd
         env:
           PYTHONUTF8: "1"
           PYTHONIOENCODING: "utf-8"
         run: build_exe.bat
 
-      - name: Build als ZIP verpacken
+      - name: Rust-Toolchain einrichten
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Tauri-Fenster bauen
+        shell: pwsh
+        run: cargo build --release --manifest-path desktop/src-tauri/Cargo.toml
+
+      - name: App als ZIP verpacken
         shell: pwsh
         env:
           TAG: ${{ needs.source-release.outputs.tag }}
@@ -90,11 +97,25 @@ jobs:
           if (-not (Test-Path "dist\Jarvis\Jarvis.exe")) {
             throw "Build fehlgeschlagen: dist\Jarvis\Jarvis.exe fehlt."
           }
-          Compress-Archive -Path "dist\Jarvis\*" `
+          if (-not (Test-Path "desktop\src-tauri\target\release\jarvis-desktop.exe")) {
+            throw "Build fehlgeschlagen: jarvis-desktop.exe fehlt."
+          }
+          $App = "dist\app"
+          New-Item -ItemType Directory -Force -Path $App | Out-Null
+          Copy-Item -Path "dist\Jarvis\*" -Destination $App -Recurse -Force
+          # Backend umbenennen: Das Tauri-Fenster startet als Jarvis.exe und
+          # findet den Backend-Prozess daneben (spawn_backend in main.rs).
+          Rename-Item -Path "$App\Jarvis.exe" -NewName "jarvis-backend.exe"
+          Copy-Item -Path "desktop\src-tauri\target\release\jarvis-desktop.exe" `
+            -Destination "$App\Jarvis.exe" -Force
+          if (Test-Path "$App\JarvisData") {
+            Remove-Item -Recurse -Force "$App\JarvisData"
+          }
+          Compress-Archive -Path "$App\*" `
             -DestinationPath "Jarvis-$env:TAG-windows-x64.zip" `
             -CompressionLevel Optimal
 
-      - name: EXE am Release anhängen
+      - name: App am Release anhängen
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

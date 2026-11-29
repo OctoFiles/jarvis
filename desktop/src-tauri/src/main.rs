@@ -50,7 +50,37 @@ fn backend_url() -> Option<&'static str> {
     }
 }
 
+/// Prueft, ob ein Ordner wie die Jarvis-Projektwurzel aussieht.
+fn looks_like_root(dir: &Path) -> bool {
+    dir.join("main.py").is_file() && dir.join("jarvis").is_dir()
+}
+
+/// Projektwurzel zur Laufzeit bestimmen, damit die EXE unabhaengig vom
+/// Build-Pfad startet: JARVIS_ROOT, dann EXE-Verzeichnis und dessen Eltern,
+/// dann das Arbeitsverzeichnis. Zuletzt der Pfad aus der Build-Zeit (Dev).
 fn project_root() -> PathBuf {
+    if let Some(root) = env::var_os("JARVIS_ROOT") {
+        let root = PathBuf::from(root);
+        if looks_like_root(&root) {
+            return root;
+        }
+    }
+
+    let start = env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .or_else(|| env::current_dir().ok());
+    if let Some(start) = start {
+        let mut dir = Some(start);
+        for _ in 0..5 {
+            let Some(candidate) = dir else { break };
+            if looks_like_root(&candidate) {
+                return candidate;
+            }
+            dir = candidate.parent().map(Path::to_path_buf);
+        }
+    }
+
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
@@ -198,7 +228,8 @@ fn spawn_backend() -> Option<Child> {
         if let Some(directory) = current.parent() {
             for name in ["jarvis-backend.exe", "Jarvis.exe"] {
                 let path = directory.join(name);
-                if path.is_file() {
+                // Nicht die Tauri-EXE selbst als Backend starten.
+                if path == current || !path.is_file() {
                     if let Some(child) = spawn_headless(&path, directory) {
                         return Some(child);
                     }
