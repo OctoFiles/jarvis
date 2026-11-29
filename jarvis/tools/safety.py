@@ -52,6 +52,11 @@ CREDENTIAL_PATH_PARTS = {
     "dpapi",
 }
 
+# Nur echte Passwort-Speicher. Frueher standen hier generische Woerter wie
+# "secret", "token" und "credential" - dadurch war z.B. die von Google
+# heruntergeladene client_secret_*.json unsichtbar: die Dateisuche meldete
+# "nicht gefunden", obwohl die Datei im Downloads-Ordner lag, und ein Login
+# war unmoeglich. Passwort-Datenbanken bleiben gesperrt.
 CREDENTIAL_NAME_PARTS = {
     "login data",
     "web data",
@@ -61,14 +66,9 @@ CREDENTIAL_NAME_PARTS = {
     "cert9.db",
     "cert8.db",
     "cookies.sqlite",
-    "passw",
-    "credential",
-    "anmelde",
-    "secret",
-    "token",
-    "apikey",
-    "api_key",
-    "privatkey",
+    "passwords.txt",
+    "passwoerter",
+    "passworter",
 }
 
 CREDENTIAL_EXTENSIONS = {

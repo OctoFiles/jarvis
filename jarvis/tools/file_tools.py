@@ -439,10 +439,13 @@ def list_workspace_files(
                     # Job 5.1: optionale Endungs-Filterung (z.B. nur .pdf).
                     if ext_clean and item.suffix.lower().lstrip(".") != ext_clean:
                         continue
-                    # Sensible Dateien/Verzeichnisse werden VOR dem Lesen des
-                    # Inhalts ausgeschlossen (Sicherheitsauftrag: keine
-                    # Offenung/gelesene Inhalte sensibler Pfade).
-                    if _is_sensitive_path(item):
+                    # Dateinamen werden IMMER aufgelistet: frueher wurden
+                    # Treffer wie client_secret_*.json stillschweigend
+                    # verschluckt - die Suche behauptete dann "nicht
+                    # gefunden", obwohl die Datei da war. Der Inhalt solcher
+                    # Dateien wird weiterhin nicht gelesen (siehe
+                    # _content_matches/read_file).
+                    if query and content and _is_sensitive_path(item):
                         continue
                     # Inhaltssuche gilt zusaetzlich: eine Datei darf auch dann
                     # treffen, wenn der Begriff nur im Text steht (nicht im Namen).

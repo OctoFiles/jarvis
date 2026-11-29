@@ -19,7 +19,9 @@ Refresh-Token nach 7 Tagen ab. In der Console auf "In production" stellen,
 dann bleibt es gueltig (erneutes login ist sonst noetig).
 """
 import datetime as _dt
+import glob
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -42,6 +44,14 @@ TOOL = {
         "start": {"type": "string", "description": "Beginn, z.B. '2026-11-30 06:00' oder ISO mit Offset"},
         "dauer_minuten": {"type": "integer", "description": "Dauer in Minuten (Standard 60)"},
         "tage": {"type": "integer", "description": "action=liste: wie viele Tage voraus (Standard 7)"},
+        "client_json": {
+            "type": "string",
+            "description": (
+                "action=login: Pfad zur heruntergeladenen "
+                "client_secret_*.json aus der Google Cloud Console. Client-ID "
+                "und Secret werden daraus uebernommen - kein Abtippen."
+            ),
+        },
     },
     "required": [],
     "tier": 2,
@@ -178,7 +188,51 @@ def _poll_login(device_code, interval, expires_in):
         _LOGIN.update({"running": False, "until": 0.0, "last": "abgelaufen"})
 
 
-def _login_step():
+def _find_client_json(raw: str) -> str:
+    """Findet die client_secret-*.json (Pfad, Dateiname oder ~/Downloads)."""
+    candidates = []
+    for base in (raw, os.path.join(os.path.expanduser("~"), "Downloads", raw)):
+        p = os.path.expandvars(os.path.expanduser(str(base)))
+        if os.path.isfile(p):
+            return p
+        candidates.append(p)
+    downloads = os.path.join(os.path.expanduser("~"), "Downloads")
+    pattern = os.path.join(downloads, "*" + os.path.basename(raw).strip() + "*")
+    found = sorted(glob.glob(pattern)) or sorted(
+        glob.glob(os.path.join(downloads, "*client_secret*.json")))
+    return found[-1] if found else ""
+
+
+def _import_client_json(raw: str):
+    """Uebernimmt Client-ID/Secret aus der Google-JSON in den Tresor."""
+    path = _find_client_json(str(raw or "").strip().strip('"'))
+    if not path:
+        return False, (f"Die Datei '{raw}' habe ich nicht gefunden. Nenne den "
+                       "vollen Pfad, z.B. C:\\Users\\<du>\\Downloads\\"
+                       "client_secret_....json")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as exc:
+        return False, f"Die Datei '{os.path.basename(path)}' ist nicht lesbar: {exc}"
+    block = data.get("installed") or data.get("web") or {}
+    client_id = str(block.get("client_id") or "").strip()
+    client_secret = str(block.get("client_secret") or "").strip()
+    if not (client_id and client_secret):
+        return False, (f"In '{os.path.basename(path)}' fehlen client_id/"
+                       "client_secret - ist das die OAuth-Client-JSON?")
+    secrets_store.set_value("GOOGLE_CLIENT_ID", client_id)
+    secrets_store.set_value("GOOGLE_CLIENT_SECRET", client_secret)
+    return True, f"Client-ID und Secret aus '{os.path.basename(path)}' uebernommen."
+
+
+def _login_step(client_json: str = ""):
+    note = ""
+    if str(client_json or "").strip():
+        ok, msg = _import_client_json(client_json)
+        if not ok:
+            return False, msg
+        note = msg + " "
     client_id, client_secret = _client()
     missing = []
     if not client_id:
@@ -222,9 +276,9 @@ def _login_step():
         daemon=True, name="google-login",
     ).start()
     return True, (
-        f"Anmeldung gestartet. Geh auf {url} und gib den Code {user_code} ein. "
-        "Ich merke mir den Zugang automatisch, sobald du bestaetigt hast - "
-        "danach laeuft der Kalender ohne weitere Anmeldung."
+        note + f"Anmeldung gestartet. Geh auf {url} und gib den Code "
+        f"{user_code} ein. Ich merke mir den Zugang automatisch, sobald du "
+        "bestaetigt hast - danach laeuft der Kalender ohne weitere Anmeldung."
     )
 
 
@@ -343,12 +397,12 @@ def _list_events(tage):
 
 
 def run(action: str = "status", titel: str = "", start: str = "",
-        dauer_minuten: int = 60, tage: int = 7):
+        dauer_minuten: int = 60, tage: int = 7, client_json: str = ""):
     what = str(action or "status").strip().lower()
     if what in ("status", "stand"):
         return _status()
     if what in ("login", "anmelden", "einloggen"):
-        return _login_step()
+        return _login_step(client_json)
     if what in ("termin", "eintrag", "create", "neu"):
         if not _token():
             return False, _hint_missing_token()
