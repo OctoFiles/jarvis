@@ -229,6 +229,30 @@ _CHAIN_WORD_RE = re.compile(
     re.I,
 )
 
+# Selbsttest: "pruef dich mal", "laeuft bei dir alles?", "bist du lokal oder
+# online?", "irgendwas stimmt nicht mit dir". Das Ergebnis ist ein fertiger
+# Bericht, deshalb laeuft der Test ohne Modell-Runde (sofort und verlaesslich).
+_SELF_CHECK_RE = re.compile(
+    r"\b(?:pruef|ueberpruef|check|teste|diagnose|diagnostizier)\w*"
+    r"(?:\s+(?:mal|bitte|kurz|schnell|eben|doch))*\s+"
+    r"(?:dich|dir|dich\s+selbst|deine?\s+\w+|ob\s+(?:alles|bei\s+dir|du))\b"
+    r"|\blaeuft\s+(?:bei\s+dir\s+)?(?:alles|noch\s+alles)\b"
+    r"|\b(?:bist|laufst)\s+du\s+(?:gerade\s+)?(?:lokal|online|im\s+api|ueber\s+die\s+api)\b"
+    r"|\bwas\s+(?:stimmt|ist)\s+(?:denn\s+)?(?:mit\s+dir\s+)?(?:nicht|kaputt)\b"
+    r"|\b(?:irgendwas|etwas)\s+(?:an\s+dir\s+)?(?:ist|stimmt|passt|funktioniert)\s+"
+    r"(?:nicht|nicht\s+mehr|nicht\s+richtig|kaputt)\b"
+    r"|\b(?:selbsttest|selbst-check)\b",
+    re.I,
+)
+
+
+def detect_self_check(user_text: str) -> bool:
+    """True, wenn der Nutzer einen Selbsttest von Jarvis verlangt."""
+    text = str(user_text or "").strip()
+    if not text or len(text) > 140:
+        return False
+    return bool(_SELF_CHECK_RE.search(_normalize(text)))
+
 
 def detect_command(user_text: str) -> Optional[Tuple[str, dict]]:
     """Erkennt Aktions-Befehle; gibt (tool_name, arguments) oder None zurueck."""
@@ -238,6 +262,11 @@ def detect_command(user_text: str) -> Optional[Tuple[str, dict]]:
     # Mehraktions-Saetze dem LLM ueberlassen (Multitasking-Kette).
     if _CHAIN_WORD_RE.search(text) and len(_ACTION_VERB_RE.findall(text)) >= 2:
         return None
+    # Selbsttest vor dem Frage-Guard ('was stimmt nicht mit dir' ist eine
+    # Frage, aber ein klarer Auftrag).
+    if detect_self_check(text):
+        return "self_check", {}
+
     # Einfache Alltags-Befehle (laufen vor dem Frage-Guard, da manche mit
     # 'wie'/'was' beginnen, aber trotzdem Befehle sind).
     simple = _detect_simple(text)
@@ -401,6 +430,8 @@ def detect_instant_safe(user_text: str) -> Optional[Tuple[str, dict]]:
         return "get_clock", {}
     if _BATTERY_ONLY_RE.match(norm):
         return "battery_status", {}
+    if detect_self_check(text):
+        return "self_check", {}
     m = _CALC_ONLY_RE.match(norm)
     if m:
         expr = _original_slice(text, _normalize_map(text)[1], *m.span("expr"))

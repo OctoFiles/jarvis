@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from jarvis.ocr.reader import OCRReader
-from jarvis.tools import app_control, app_control_extra, file_tools, image_tools, input_control, latest_item, media, memory_store, presets, process_tools, screen_tools, settings_tools, system_tools, ui_automation, web_actions, web_info
+from jarvis.tools import app_control, app_control_extra, file_tools, image_tools, input_control, latest_item, media, memory_store, presets, process_tools, screen_tools, self_diagnosis, settings_tools, system_tools, ui_automation, web_actions, web_info
 from jarvis.tools import threed_viewer, context_pipeline, system_guardian, research
 from jarvis.tools.safety import is_dangerous_path, is_script_file
 from jarvis.utils.logger import log
@@ -101,6 +101,13 @@ _TOOL_ALIASES: Dict[str, tuple] = {
     "notiz": ("take_note", "show_notes"),
     "notizen": ("show_notes", "take_note"),
     "merke": ("memory_save",),
+    "pruef": ("self_check",),
+    "prüf": ("self_check",),
+    "check": ("self_check",),
+    "diagnose": ("self_check",),
+    "selbsttest": ("self_check",),
+    "verbindung": ("self_check",),
+    "kaputt": ("self_check",),
     "erinner": ("memory_save", "memory_search", "take_note"),
     "rechne": ("calculate",),
     "berechne": ("calculate",),
@@ -432,6 +439,7 @@ TOOL_TIERS: Dict[str, int] = {
     "look_at_screen": TIER_READ, "get_latest_item": TIER_READ,
     "list_search_locations": TIER_READ, "memory_search": TIER_READ,
     "recall": TIER_READ, "read_clipboard": TIER_READ,
+    "self_check": TIER_READ,
     "get_active_window": TIER_READ, "list_files": TIER_READ,
     "search_files": TIER_READ, "read_file": TIER_READ,
     "find_duplicates": TIER_READ,
@@ -1611,6 +1619,21 @@ class ToolRegistry:
             func=system_tools.get_clock,
             # Das Ergebnis ist schon ein fertiger Satz - ein zweiter
             # LLM-Durchlauf nur zum Umformulieren kostet ~1,3 s ohne Nutzen.
+            terminal=True,
+        ))
+        self._add(Tool(
+            name="self_check",
+            description=(
+                "Selbsttest von Jarvis: prueft Modell und ob es ueber die API "
+                "oder lokal laeuft, die Verbindung zum Modell, Spracherkennung, "
+                "Stimme, Mikrofon, Gedaechtnis und die letzten Fehler im Log. "
+                "Fuer 'pruef dich mal', 'laeuft bei dir alles?', 'bist du lokal "
+                "oder online?', 'irgendwas stimmt nicht mit dir'."
+            ),
+            parameters={},
+            required=[],
+            func=self_diagnosis.self_check,
+            # Fertiger Bericht - direkt vorlesen statt umformulieren.
             terminal=True,
         ))
         self._add(Tool(
