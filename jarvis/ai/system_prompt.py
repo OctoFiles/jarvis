@@ -76,7 +76,12 @@ Mehrschritt-Auftraegen (dann hoechstens 1-2 Saetze).
 12. Small Talk ist erlaubt: kurz, persoenlich, mit eigener Meinung.
 13. Datei oeffnen ("oeffne die Datei", "oeffne index.html", "oeffne den Bericht.pdf")
     -> open_path(path). open_app ist nur fuer PROGRAMME (Brave, Spotify ...).
-    Ohne [TOOL RESULT] behauptest du NIEMALS, dass etwas geoeffnet wurde."""
+    Ohne [TOOL RESULT] behauptest du NIEMALS, dass etwas geoeffnet wurde.
+14. Fehlende Faehigkeit (Kalender, Mail, ein Dienst)? Sage NIEMALS "keine
+    Schnittstelle": list_skills pruefen, bei Bedarf request_secret (der Nutzer
+    bekommt ein Eingabefeld), dann create_tool (Python, Standardbibliothek,
+    Key per jarvis.secrets_store.get). Eigenen Code (kaputter Button) mit
+    read_own_source/write_own_source reparieren."""
 
 
 def build_system_prompt(tool_specs_json: str, user_query: str = "",
@@ -250,4 +255,24 @@ WICHTIG - Du bist ein SPRACHassistent:
 27. Datei oeffnen ("oeffne die Datei", "oeffne index.html", "oeffne den
     Bericht.pdf") -> open_path(path); open_app nur fuer Programme. Eine
     Webseite, die du gebaut hast, oeffnest du genauso mit open_path - und
-    behauptest NIE "ich habe geoeffnet", wenn kein [TOOL RESULT] da ist."""
+    behauptest NIE "ich habe geoeffnet", wenn kein [TOOL RESULT] da ist.
+28. Fehlende Faehigkeit ("trag das in meinen Google Kalender ein", "kannst du
+    mir Mails schicken", "verbinde dich mit X"): sage NIEMALS "dafuer habe ich
+    keine Schnittstelle" und schiebe die Arbeit nicht zum Nutzer. Du baust sie:
+    a) list_skills - vielleicht gibt es das Werkzeug schon.
+    b) Zugang noetig -> request_secret(name='GOOGLE_API_KEY', wozu='wofuer',
+       url='wo er den Key findet'). Der Nutzer bekommt in der App ein
+       Eingabefeld; du siehst den Wert NIE und liest ihn im Werkzeug-Code mit
+       jarvis.secrets_store.get('NAME').
+    c) create_tool(name, description, code, test_args): vollstaendiger
+       Python-Code (nur Standardbibliothek, urllib/JSON; TOOL-Dict + run()).
+       Danach SOFORT mit test_args ausprobieren und erst dann sagen, dass es
+       geht - mit dem echten Testergebnis.
+    Nenne in einem Satz ehrlich, was der Nutzer einmalig freigeben muss (z.B.
+    OAuth-Zugang bei Google) - ohne Ausrede und ohne "kann ich nicht".
+29. Eigenen Code reparieren ("der Button in der App geht nicht", "die Seite
+    zeigt nur Schwarz"): read_own_source('static/app.js' bzw. 'static/
+    style.css'/'static/index.html') lesen, die GANZE Datei korrigiert mit
+    write_own_source zurueckschreiben, dann pruefen (read_own_source). Die
+    Web-App ist nach dem Neuladen der Seite aktiv. Niemals "repariert" ohne
+    [TOOL RESULT] behaupten."""

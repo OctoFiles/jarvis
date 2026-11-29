@@ -208,6 +208,7 @@ async function poll() {
       $("statusDot").className = "status-dot online";
       $("statusText").textContent = "Verbunden";
       renderHero();
+      refreshNeed();
     } catch (e) {
       connected = false;
       $("statusDot").className = "status-dot";
@@ -246,6 +247,79 @@ function handleEvent(ev) {
       if (ev.text) addBubble("sys", ev.text);
       break;
   }
+}
+
+/* ---------- Zugang anfordern (request_secret) ----------
+   Jarvis kann fehlende Zugaenge anfordern (API-Key, Token). Der Server
+   meldet die offene Anfrage im Level-Poll; hier wird daraus ein Eingabefeld.
+   Wichtig: der Wert geht direkt in den lokalen Tresor und wird NIE an das
+   Modell geschickt oder im Chat angezeigt. */
+let needName = "";
+
+async function refreshNeed() {
+  let need = null;
+  try {
+    const d = await api("/api/desktop/level");
+    need = d.need || null;
+  } catch (_) {
+    return;
+  }
+  const card = $("secretCard");
+  if (!card) return;
+  if (!need || !need.name) {
+    if (needName) {
+      needName = "";
+      card.classList.add("hidden");
+    }
+    return;
+  }
+  if (need.name === needName) return;
+  needName = need.name;
+  $("secretTitle").textContent = "Zugang: " + need.name;
+  $("secretHint").textContent = need.hint || need.label || "";
+  const link = $("secretLink");
+  if (need.url) {
+    link.href = need.url;
+    link.classList.remove("hidden");
+  } else {
+    link.classList.add("hidden");
+  }
+  $("secretValue").value = "";
+  card.classList.remove("hidden");
+}
+
+async function saveSecret() {
+  const name = needName;
+  const value = $("secretValue").value.trim();
+  if (!name) return;
+  if (!value) { $("secretValue").focus(); return; }
+  try {
+    await api("/api/secret", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: name, value: value }),
+    });
+    addBubble("sys", "Zugang gespeichert: " + name);
+    $("secretValue").value = "";
+    needName = "";
+    $("secretCard").classList.add("hidden");
+  } catch (e) {
+    addBubble("tool", "Speichern fehlgeschlagen: " + (e.message || e));
+  }
+}
+
+async function skipSecret() {
+  const name = needName;
+  needName = "";
+  $("secretCard").classList.add("hidden");
+  if (!name) return;
+  try {
+    await api("/api/secret", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: name, cancel: true }),
+    });
+  } catch (_) { /* egal */ }
 }
 
 /* ---------- Sprachausgabe im Browser ---------- */
@@ -390,6 +464,11 @@ function showConfirm(ev) {
 }
 $("confirmYes").addEventListener("click", () => answerConfirm(true));
 $("confirmNo").addEventListener("click", () => answerConfirm(false));
+$("secretSave").addEventListener("click", saveSecret);
+$("secretCancel").addEventListener("click", skipSecret);
+$("secretValue").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") saveSecret();
+});
 async function answerConfirm(approve) {
   if (pendingConfirmKeys.size === 0) return;
   const key = [...pendingConfirmKeys][0];

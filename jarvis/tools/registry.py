@@ -219,6 +219,13 @@ _ACTION_HINTS = (
     "fokus", "focus", "guardian", "app", "programm", "anwendung",
     "einstellung", "setz", "stelle", "schalte", "mach ", "stelle ",
     "ui", "element", "button", "schaltfl", "eingabefeld", "textfeld",
+    # Fehlende Faehigkeiten (Werkstatt): solche Wuensche brauchen die
+    # Werkzeugliste, sonst antwortet das Modell im Small-Talk-Modus mit
+    # "dafuer habe ich keine Schnittstelle".
+    "kalender", "termin", "eintrag", "eintragen", "trag ", "trage ",
+    "schnittstelle", "zugang", "api", "verbinde", "verbind", "einrichten",
+    "konto", "account", "mail", "gmail", "tabelle", "sheets", "dokument",
+    "automatisier", "integration", "webhook", "benachrichtig",
 )
 
 
@@ -513,6 +520,7 @@ class ToolRegistry:
         self.ocr_reader = ocr_reader or OCRReader(settings.ocr_language)
         self._tools: Dict[str, Tool] = {}
         self._register_all()
+        self._register_workshop()
 
     def _add(self, tool: Tool) -> None:
         # Rechte-Stufe bestimmen (Job 4.1): explizite Tabelle vorrangig,
@@ -2275,6 +2283,158 @@ class ToolRegistry:
     # ------------------------------------------------------------------
     def get(self, name: str) -> Optional[Tool]:
         return self._tools.get(str(name or "").strip())
+
+    def add_external(self, tool: Tool) -> None:
+        """Werkzeug aus der Werkstatt (Selbstbau) registrieren."""
+        self._add(tool)
+
+    def unregister(self, name: str) -> None:
+        """Werkzeug wieder abmelden (Selbstbau, Neuladen)."""
+        self._tools.pop(str(name or "").strip(), None)
+
+    def _register_workshop(self) -> None:
+        """Werkstatt, Zugangsdaten-Tresor und Selbstreparatur anmelden.
+
+        Getrennt von _register_all, weil die Werkstatt danach alle bereits
+        vorhandenen Selbstbau-Werkzeuge aus <JarvisData>/skills laedt und
+        sofort mitregistriert.
+        """
+        from jarvis.tools import self_source, workshop
+
+        self._add(Tool(
+            name="create_tool",
+            description=(
+                "Baut ein NEUES Werkzeug, wenn dir eine Faehigkeit fehlt "
+                "(Google Kalender, eine API, ein Dienst). Du schreibst den "
+                "Python-Code, es wird geprueft und ist SOFORT benutzbar. "
+                "Nur Standardbibliothek (urllib, json, ssl); Zugangsdaten "
+                "per jarvis.secrets_store.get('NAME'). Datei braucht TOOL = "
+                "{'name','description','parameters','required','tier'} und "
+                "run(**kwargs) -> (bool, str). Mit test_args (JSON) direkt "
+                "ausprobieren."
+            ),
+            parameters={
+                "name": {"type": "string", "description": "Klein, mit Unterstrich, z.B. 'google_kalender'"},
+                "description": {"type": "string", "description": "Was es tut und wann du es benutzt (wird dein neues Werkzeug)"},
+                "code": {"type": "string", "description": "Vollstaendiger Python-Code der Datei"},
+                "test_args": {"type": "string", "description": "Optional: JSON-Objekt fuer einen Testaufruf, z.B. {\"query\": \"test\"}"},
+            },
+            required=["name", "description", "code"],
+            func=workshop.tool_create,
+            tier=TIER_MODIFY,
+        ))
+        self._add(Tool(
+            name="list_skills",
+            description=(
+                "Zeigt alle selbst gebauten Werkzeuge (Name, Parameter, "
+                "Zweck). Vor create_tool pruefen, ob die Faehigkeit schon da ist."
+            ),
+            parameters={},
+            required=[],
+            func=workshop.tool_list,
+            tier=TIER_READ,
+        ))
+        self._add(Tool(
+            name="delete_skill",
+            description="Entfernt ein selbst gebautes Werkzeug (Sicherung bleibt).",
+            parameters={"name": {"type": "string", "description": "Name des Werkzeugs"}},
+            required=["name"],
+            func=workshop.tool_delete,
+            tier=TIER_MODIFY,
+        ))
+        self._add(Tool(
+            name="request_secret",
+            description=(
+                "Fordert beim Nutzer einen Zugang an (API-Key, Token). Er "
+                "bekommt in der App ein Eingabefeld mit deiner Erklaerung. "
+                "Den Wert siehst du NIE - er steht danach fuer deine "
+                "Werkzeuge bereit. Nutze das statt 'ich habe keinen Zugriff'."
+            ),
+            parameters={
+                "name": {"type": "string", "description": "Variablenname, z.B. GOOGLE_API_KEY"},
+                "wozu": {"type": "string", "description": "Ein Satz, wofuer der Zugang ist (der Nutzer liest das)"},
+                "url": {"type": "string", "description": "Optional: Seite, wo der Nutzer den Key findet"},
+            },
+            required=["name", "wozu"],
+            func=lambda name, wozu, url="": self._request_secret(name, wozu, url),
+            tier=TIER_READ,
+        ))
+        self._add(Tool(
+            name="list_secrets",
+            description=(
+                "Zeigt, welche Zugaenge gespeichert sind (nur Namen und "
+                "maskierte Werte). Mit den Werten arbeitest du in deinen "
+                "Werkzeugen."
+            ),
+            parameters={},
+            required=[],
+            func=lambda: self._list_secrets(),
+            tier=TIER_READ,
+        ))
+        self._add(Tool(
+            name="read_own_source",
+            description=(
+                "Liest deinen eigenen Code: 'static/app.js', 'static/style.css', "
+                "'static/index.html' (deine Oberflaeche) oder 'tools/registry.py' "
+                "(Python). Ohne Namen: Inhaltsverzeichnis. Damit findest du "
+                "einen kaputten Button wirklich."
+            ),
+            parameters={"name": {"type": "string", "description": "Pfad, z.B. static/app.js"}},
+            required=[],
+            func=lambda name="": self_source.read_source(name),
+            tier=TIER_READ,
+        ))
+        self._add(Tool(
+            name="write_own_source",
+            description=(
+                "Aendert deinen eigenen Code. Web-App (static/...) wirkt sofort "
+                "nach dem Neuladen der Seite; Python nur im Dev-Betrieb und "
+                "nach Neustart. Immer erst read_own_source, dann die GANZE "
+                "Datei zurueckschreiben - nie raten."
+            ),
+            parameters={
+                "name": {"type": "string", "description": "Pfad, z.B. static/app.js"},
+                "content": {"type": "string", "description": "Kompletter neuer Dateiinhalt"},
+            },
+            required=["name", "content"],
+            func=self_source.write_source,
+            tier=TIER_MODIFY,
+        ))
+        # Vorhandene Selbstbau-Werkzeuge sofort mitladen.
+        for problem in workshop.load_installed(self):
+            log.warning("Selbstbau-Werkzeug nicht geladen: %s", problem)
+
+    @staticmethod
+    def _request_secret(name: str, wozu: str = "", url: str = ""):
+        from jarvis import secrets_store
+
+        key = str(name or "").strip()
+        if not secrets_store.valid_name(key):
+            return False, (
+                "Name ungueltig: Buchstaben/Ziffern/Unterstrich, z.B. "
+                "GOOGLE_API_KEY.")
+        if secrets_store.has(key):
+            return True, f"Der Zugang '{key}' ist schon gespeichert - benutzbar."
+        try:
+            secrets_store.request(key, label=wozu, hint=wozu, url=url)
+        except ValueError as exc:
+            return False, str(exc)
+        return True, (
+            f"Ich habe ein Eingabefeld fuer '{key}' geoeffnet. Der Nutzer "
+            "traegt den Wert ein (oder bricht ab). Sobald er speichert, "
+            "kannst du ihn in einem Werkzeug mit "
+            f"jarvis.secrets_store.get('{key}') verwenden."
+        )
+
+    def _list_secrets(self):
+        from jarvis import secrets_store
+
+        rows = []
+        for key in secrets_store.names():
+            rows.append(f"- {key}: {secrets_store.masked(key)}")
+        if not rows:
+            return True, "Es sind noch keine Zugaenge gespeichert."
+        return True, "Gespeicherte Zugaenge:\n" + "\n".join(rows)
 
     @property
     def names(self) -> List[str]:

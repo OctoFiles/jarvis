@@ -191,6 +191,20 @@
     </div>
   </div>
 
+  <!-- Zugang anfordern (Jarvis braucht einen Key/Token, z.B. fuer einen
+       neuen Dienst). Der Wert geht nie an das Modell, nur in den Tresor. -->
+  <div id="secretCard" class="hidden">
+    <p id="secretTitle"></p>
+    <p id="secretHint" class="secret-hint"></p>
+    <a id="secretLink" class="secret-link hidden" target="_blank" rel="noopener noreferrer">Wo finde ich das?</a>
+    <input type="text" id="secretValue" placeholder="Wert hier einfuegen"
+           autocomplete="off" spellcheck="false" autocapitalize="off">
+    <div class="confirm-btns">
+      <button id="secretSave">Speichern</button>
+      <button id="secretCancel">Spaeter</button>
+    </div>
+  </div>
+
   <footer>
     <button id="toolsBtn" class="tools-btn" title="Weitere Funktionen" aria-label="Weitere Funktionen">
       <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>

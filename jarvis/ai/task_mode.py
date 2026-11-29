@@ -38,6 +38,13 @@ BUILD_TOOLS = (
     "research",
     "web_search",
     "calculate",
+    # Werkstatt: waehrend eines Bau-Auftrags darf Jarvis auch neue
+    # Werkzeuge bauen bzw. Zugaenge anfordern (statt abzubrechen).
+    "list_skills",
+    "create_tool",
+    "request_secret",
+    "read_own_source",
+    "write_own_source",
 )
 
 _VERB_RE = re.compile(

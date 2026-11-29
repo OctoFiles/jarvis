@@ -331,6 +331,33 @@ header {
 #confirmYes { background: var(--ok); }
 #confirmNo { background: var(--err); color: #fff; }
 
+/* ---------- Zugang anfordern (request_secret) ---------- */
+#secretCard {
+  margin: 0 12px 8px;
+  background: rgba(8,26,38,.95);
+  border: 1px solid rgba(70,190,255,.45);
+  border-radius: 14px;
+  padding: 14px;
+  animation: fadeIn .3s ease;
+}
+#secretCard p { font-size: 14px; margin-bottom: 8px; color: var(--text); }
+#secretCard #secretTitle { font-weight: 700; letter-spacing: .04em; }
+#secretCard .secret-hint { font-size: 13px; opacity: .85; margin-bottom: 10px; }
+#secretCard .secret-link { display: block; font-size: 13px; margin-bottom: 10px; color: #7fd4ff; }
+#secretCard input {
+  width: 100%;
+  padding: 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255,255,255,.18);
+  background: rgba(0,0,0,.45);
+  color: var(--text);
+  font-size: 15px;
+}
+#secretSave { background: #46beff; }
+#secretCancel { background: rgba(255,255,255,.16); color: var(--text); }
+#secretCard.hidden { display: none; }
+
 /* ---------- Stimme (TTS) ---------- */
 #voicePanel {
   position: fixed;

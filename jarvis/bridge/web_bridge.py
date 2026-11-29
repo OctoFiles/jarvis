@@ -156,6 +156,31 @@ except Exception:
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
+# Zweite Hilfe: Dateien aus <JarvisData>/static_override haben Vorrang vor dem
+# Paket. Jarvis kann seine Web-App damit selbst reparieren (write_own_source),
+# ohne dass die EXE neu gebaut werden muss - ein Neuladen der Seite genuegt.
+OVERRIDE_DIR = os.path.join(data_dir(), "static_override")
+
+
+def _static_path(filename: str) -> str:
+    """Datei der Web-App: eigener Override-Ordner zuerst, sonst das Paket."""
+    rel = str(filename or "").replace("\\", "/").lstrip("/")
+    if rel and ".." not in rel.split("/"):
+        candidate = os.path.join(OVERRIDE_DIR, rel)
+        if os.path.isfile(candidate):
+            return candidate
+    return os.path.join(STATIC_DIR, rel)
+
+
+def _pending_need():
+    """Offene Zugriffsanfrage fuer die Oberflaeche (oder None)."""
+    try:
+        from jarvis import secrets_store
+        return secrets_store.pending()
+    except Exception:
+        return None
+
+
 EVENT_TTL = 600  # max. Ereignisse pro Typ im Speicher
 
 MAX_CONTENT_LENGTH = 20 * 1024 * 1024
@@ -916,13 +941,13 @@ class WebBridge:
                     prewarm("Webseite")
                 except Exception:
                     pass
-            return send_from_directory(STATIC_DIR, "index.html")
+            return send_file(_static_path("index.html"))
 
         @app.route("/static/<path:filename>")
         def static_files(filename):
             # App-Shell, JS, CSS und PWA-Manifest sind oeffentlich; sie
             # enthalten keine Daten. Der Schutz liegt auf allen /api-Routen.
-            return send_from_directory(STATIC_DIR, filename)
+            return send_file(_static_path(filename))
 
         @app.route("/api/health")
         def health():
@@ -1097,6 +1122,9 @@ class WebBridge:
                 "task": bool(getattr(self.agent, "task_active", False)),
                 "progress": int(getattr(self.agent, "task_progress", 0) or 0),
                 "progress_text": str(getattr(self.agent, "task_text", "") or ""),
+                # Offene Zugriffsanfrage (request_secret): die Seite zeigt
+                # dann ein Eingabefeld dafuer.
+                "need": _pending_need(),
             })
 
         @app.route("/api/desktop/mic", methods=["GET"])
@@ -1335,6 +1363,42 @@ class WebBridge:
                 self._pending_confirm = None
                 return jsonify({"ok": True, "approved": approve})
             return jsonify({"ok": False, "error": "Keine offene Bestaetigung"}), 404
+
+        @app.route("/api/secret", methods=["GET", "POST"])
+        def secret_entry():
+            """Zugangsdaten: anzeigen, eintragen, Anfrage abbrechen.
+
+            Der eingetragene Wert geht NIE an das Modell - er wird nur lokal
+            gespeichert und ist fuer Werkzeuge lesbar. Antworten enthalten
+            ausschliesslich Namen und maskierte Werte.
+            """
+            if not self._check_auth():
+                return jsonify({"ok": False, "error": "nicht angemeldet"}), 401
+            from jarvis import secrets_store
+
+            if request.method == "GET":
+                return jsonify({
+                    "ok": True,
+                    "entries": [
+                        {"name": k, "masked": secrets_store.masked(k)}
+                        for k in secrets_store.names()
+                    ],
+                    "need": secrets_store.pending(),
+                })
+            data = request.get_json(silent=True) or {}
+            name = str(data.get("name", "")).strip()
+            if data.get("cancel"):
+                secrets_store.cancel(name)
+                return jsonify({"ok": True, "cancelled": True})
+            value = str(data.get("value", "")).strip()
+            if not secrets_store.valid_name(name):
+                return jsonify({"ok": False, "error": "Name ungueltig"}), 400
+            if not value:
+                return jsonify({"ok": False, "error": "Wert ist leer"}), 400
+            if not secrets_store.set_value(name, value):
+                return jsonify({"ok": False, "error": "Speichern fehlgeschlagen"}), 500
+            return jsonify({"ok": True, "name": name,
+                            "masked": secrets_store.masked(name)})
 
         @app.route("/api/presets")
         def presets():
