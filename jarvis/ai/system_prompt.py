@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from typing import Optional, Set
 
+from jarvis.ai.task_mode import build_system_block
 from jarvis.memory.learning import prompt_block as learning_prompt_block
 from jarvis.memory.store import memory_context_text
 
@@ -76,7 +77,8 @@ Mehrschritt-Auftraegen (dann hoechstens 1-2 Saetze).
 
 
 def build_system_prompt(tool_specs_json: str, user_query: str = "",
-                        tools_enabled: bool = True, compact: bool = False) -> str:
+                        tools_enabled: bool = True, compact: bool = False,
+                        build_mode: bool = False) -> str:
     """Baut den System-Prompt; injiziert relevante Erinnerungen als CURRENT_MEMORY.
 
     Die Erinnerungen werden anhand der aktuellen Nutzeranfrage durchsucht
@@ -105,6 +107,8 @@ def build_system_prompt(tool_specs_json: str, user_query: str = "",
             )
         learning = learning_prompt_block(user_query, tool_names)
     context_block = memory_block + (("\n\n" + learning) if learning else "")
+    if build_mode:
+        context_block += "\n" + build_system_block(True)
     if not tools_enabled:
         return SMALL_TALK_PROMPT.format(memory_block=context_block)
     if compact:

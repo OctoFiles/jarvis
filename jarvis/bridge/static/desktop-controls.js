@@ -529,7 +529,9 @@
       // Statuszeile + Mikro-Badge live nachziehen: der 3-s-Poll von
       // /api/desktop/state war fuer "Hey Jarvis" viel zu traege.
       if (typeof window.jarvisVoiceState === "function") {
-        window.jarvisVoiceState(data.state, data.busy);
+        window.jarvisVoiceState(
+          data.state, data.busy, data.progress, data.progress_text,
+        );
       }
       updateMicState(data.state, data.voice_active, data.mic_signal_ok);
       const listening = data.state === "listening";

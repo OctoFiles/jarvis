@@ -28,6 +28,12 @@ from jarvis.ai.lm_studio_client import (
     LMStudioRequestCancelled,
 )
 from jarvis.ai.system_prompt import build_system_prompt
+from jarvis.ai.task_mode import (
+    BUILD_MAX_STEPS,
+    BUILD_TIME_BUDGET,
+    BUILD_TRUNCATION_RETRIES,
+    is_build_task,
+)
 from jarvis.ai.thought_parser import split_reasoning
 from jarvis.ai.tool_parser import (
     _balanced_objects,
@@ -243,6 +249,7 @@ class Agent(QObject):
     confirmation_needed = Signal(str, str)  # titel, nachricht
     error_occurred = Signal(str)
     status_message = Signal(str)
+    task_progress_changed = Signal(int, str)  # Prozent, Schritt-Text (Bau-Modus)
 
     def __init__(self, client: LMStudioClient, registry: ToolRegistry, settings, parent=None) -> None:
         super().__init__(parent)
@@ -273,6 +280,10 @@ class Agent(QObject):
         self._last_tool_step: Optional[Tuple[str, Dict[str, Any]]] = None
         self._last_request: str = ""
         self._last_tool_at: float = 0.0
+        # Bau-Modus: Fortschritt fuer die Statusanzeige (0..100).
+        self.task_active: bool = False
+        self.task_progress: int = 0
+        self.task_text: str = ""
         # _cancel wurde oben bereits angelegt und an den Client gehaengt.
         # Quelle der aktuellen Anfrage ('gui' | 'telegram' ...). Wird von
         # der Telegram-Bridge gesetzt, damit Bestaetigungen an den richtigen
@@ -574,6 +585,9 @@ class Agent(QObject):
         self._last_tool_step = (str(name), args)
         self._last_request = request or ""
         self._last_tool_at = time.time()
+        if self.task_active:
+            # Statusanzeige zeigt waehrend der Arbeit den laufenden Schritt.
+            self._set_task_progress(None, f"{name} ...")
         try:
             from jarvis.memory.learning import mark_tool_ok, record_tool_error
 
@@ -583,6 +597,20 @@ class Agent(QObject):
                 record_tool_error(name, args, result_text, request)
         except Exception:
             log.exception("Lern-Schleife: Tool-Ergebnis konnte nicht verbucht werden")
+
+    def _set_task_progress(self, percent: Optional[int], text: str = "") -> None:
+        """Fortschritt einer langen Bau-Aufgabe setzen und melden.
+
+        Wird alle 120 ms von ``/api/desktop/level`` gelesen; das Signal ist
+        fuer die Qt-Oberflaeche da. Darf nie einen Auftrag stoeren.
+        """
+        if percent is not None:
+            self.task_progress = max(0, min(100, int(percent)))
+        self.task_text = str(text or "")
+        try:
+            self.task_progress_changed.emit(self.task_progress, self.task_text)
+        except Exception:
+            pass
 
     def _note_correction(self, user_text: str) -> None:
         """Speichert eine Nutzer-Korrektur zur letzten Tool-Aktion.
@@ -638,7 +666,18 @@ class Agent(QObject):
 
             final_answer = None
             steps = 0
-            max_steps = max(2, int(getattr(self.settings, "max_tool_steps", 8)))
+            # Bau-Modus: grosse Auftraege (App, Seite, Datei, Projekt) bekommen
+            # deutlich mehr Schritte und Zeit - sonst fasst das Modell nach
+            # wenigen Werkzeugen zusammen und liefert etwas Halbfertiges.
+            build_task = is_build_task(user_text)
+            configured = max(2, int(getattr(self.settings, "max_tool_steps", 8)))
+            max_steps = max(configured, BUILD_MAX_STEPS) if build_task else configured
+            deadline = time.monotonic() + BUILD_TIME_BUDGET if build_task else None
+            self.task_active = build_task
+            if build_task:
+                log.info("Bau-Modus: bis zu %d Schritte, %.0f s Zeit",
+                         max_steps, BUILD_TIME_BUDGET)
+                self._set_task_progress(2, "Ich fange an ...")
             # Ein abgeschnittener Tool-Aufruf (Antwortgrenze erreicht) darf
             # genau einmal wiederholt werden - danach eine ehrliche Meldung
             # statt einer Endlosschleife.
@@ -671,6 +710,20 @@ class Agent(QObject):
                 if self._cancel.is_set():
                     log.info("Agent verarbeitet Abbruchwunsch (Barge-In).")
                     break
+                if deadline is not None and time.monotonic() > deadline:
+                    log.info("Bau-Modus: Zeitbudget nach %d Schritten erreicht", steps)
+                    final_answer = (
+                        "Ich habe das Zeitbudget fuer diese Runde erreicht und "
+                        "erst einmal aufgehoert. Was schon geschrieben ist, "
+                        "bleibt liegen - sag weiter, dann mache ich an der "
+                        "Stelle weiter."
+                    )
+                    break
+                if build_task:
+                    self._set_task_progress(
+                        int(min(90, 5 + 85.0 * steps / max(max_steps, 1))),
+                        f"Schritt {steps + 1} von bis zu {max_steps}",
+                    )
                 if direct_cmd is not None:
                     tool_name, arguments = direct_cmd
                     direct_cmd = None
@@ -743,6 +796,7 @@ class Agent(QObject):
                         user_query=user_text,
                         tools_enabled=use_tools,
                         compact=self._use_compact_specs(),
+                        build_mode=build_task,
                     )
                     timing["prompt"] += time.monotonic() - t_prompt
                 messages = [
@@ -782,7 +836,9 @@ class Agent(QObject):
                         "Unvollstaendiger Tool-Aufruf (%d Zeichen) - Aufteilung anfordern.",
                         len(raw),
                     )
-                    if truncation_retries < 1:
+                    if truncation_retries < (
+                        BUILD_TRUNCATION_RETRIES if build_task else 1
+                    ):
                         truncation_retries += 1
                         self.history.append({"role": "assistant", "content": raw})
                         self.history.append({
@@ -1053,7 +1109,8 @@ class Agent(QObject):
                 # Modell 30+ Sekunden kosten kann). Nur wenn der Nutzertext
                 # nach einer Kette klingt ("und", "dann", "danach" ...),
                 # weiterlaufen und das Modell entscheiden lassen.
-                if tool.terminal and success and not _CHAIN_HINT_RE.search(user_text or ""):
+                if (tool.terminal and success and not build_task
+                        and not _CHAIN_HINT_RE.search(user_text or "")):
                     if tool_name in ("search_files", "list_files"):
                         final_answer = _file_result_answer(result_text)
                     else:
@@ -1128,6 +1185,8 @@ class Agent(QObject):
             self.reply_stream_reset.emit()
             self.error_occurred.emit(f"Unerwarteter Fehler: {exc}")
         finally:
+            self.task_active = False
+            self._set_task_progress(0, "")
             # Pending UNTER SCHLOSS sichten: erst abarbeiten, dann busy
             # freigeben. Vorher wurde busy zuerst False gesetzt - ein
             # paralleler submit() konnte dazwischen starten und es lief

@@ -29,23 +29,31 @@ let pendingVoice = null;
    erst beim naechsten 3-s-Poll; ohne diesen Hook bleibt es beim Busy-Polling. */
 let voiceState = "off";
 let busyState = false;
+let taskPercent = 0;
+let taskStep = "";
 
 function renderHero() {
   const hero = $("heroStatus");
   if (!hero) return;
   let text = "STATUS \u00b7 BEREIT";
   if (!connected) text = "STATUS \u00b7 OFFLINE";
-  else if (voiceState === "listening") text = "STATUS \u00b7 H\u00d6RT ZU";
+  else if (busyState && taskPercent > 0) {
+    // Bau-Modus: grosse Aufgabe laeuft - Fortschritt statt "denkt nach".
+    text = "STATUS \u00b7 ARBEITET " + taskPercent + " %";
+  } else if (voiceState === "listening") text = "STATUS \u00b7 H\u00d6RT ZU";
   else if (voiceState === "transcribing") text = "STATUS \u00b7 VERSTEHE ...";
   else if (voiceState === "speaking") text = "STATUS \u00b7 SPRICHT ...";
   else if (voiceState === "thinking") text = "STATUS \u00b7 DENKE NACH ...";
   else if (busyState) text = "STATUS \u00b7 DENKT NACH";
   hero.textContent = text;
+  hero.title = taskStep || "";
 }
 
-window.jarvisVoiceState = (state, busy) => {
+window.jarvisVoiceState = (state, busy, progress, step) => {
   voiceState = state || "off";
   busyState = Boolean(busy);
+  taskPercent = Number(progress) || 0;
+  taskStep = step || "";
   renderHero();
 };
 

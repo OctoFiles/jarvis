@@ -1093,6 +1093,10 @@ class WebBridge:
                     voice, "is_listening", lambda: False)()),
                 "mic_signal_ok": signal_ok,
                 "busy": bool(self.agent.is_busy),
+                # Bau-Modus: Fortschritt fuer den Balken in der Statuszeile.
+                "task": bool(getattr(self.agent, "task_active", False)),
+                "progress": int(getattr(self.agent, "task_progress", 0) or 0),
+                "progress_text": str(getattr(self.agent, "task_text", "") or ""),
             })
 
         @app.route("/api/desktop/mic", methods=["GET"])
