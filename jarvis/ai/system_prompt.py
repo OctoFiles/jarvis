@@ -1,6 +1,10 @@
 """System-Prompt fuer das lokale Modell in LM Studio (kompakt = schnell)."""
 from __future__ import annotations
 
+import re
+from typing import Optional, Set
+
+from jarvis.memory.learning import prompt_block as learning_prompt_block
 from jarvis.memory.store import memory_context_text
 
 
@@ -82,11 +86,23 @@ def build_system_prompt(tool_specs_json: str, user_query: str = "",
         + memory
         if memory else ""
     )
+    # Lern-Schleife: offene Lektionen aus echten Fehlern und ein bewaehrter
+    # Ablauf zur aktuellen Anfrage. Nur Werkzeuge, die in diesem Prompt
+    # ueberhaupt zur Verfuegung stehen, damit der Block nicht rauscht.
+    learning = ""
+    if user_query:
+        tool_names: Optional[Set[str]] = None
+        if tools_enabled and tool_specs_json:
+            tool_names = set(
+                re.findall(r'"name"\s*:\s*"([A-Za-z0-9_]+)"', tool_specs_json)
+            )
+        learning = learning_prompt_block(user_query, tool_names)
+    context_block = memory_block + (("\n\n" + learning) if learning else "")
     if not tools_enabled:
-        return SMALL_TALK_PROMPT.format(memory_block=memory_block)
+        return SMALL_TALK_PROMPT.format(memory_block=context_block)
     if compact:
         return COMPACT_TOOL_PROMPT.format(
-            tool_specs_json=tool_specs_json, memory_block=memory_block
+            tool_specs_json=tool_specs_json, memory_block=context_block
         )
     return f"""Du bist Jarvis (J.A.R.V.I.S.), ein lokaler, vollkommen privater Sprachassistent
 auf einem Windows-PC. Ton: hoeflich, kompetent, modern, leicht gehoben - wie ein

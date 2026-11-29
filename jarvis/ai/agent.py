@@ -59,6 +59,16 @@ _ANSWER_PREFIX_RE = re.compile(
     r"^\s*(?:\[?(?:TOOL RESULT|TOOL ERROR|VISION_IMAGE)\]?\s*[:\-)]*)+",
     re.IGNORECASE,
 )
+# Nutzer-Korrekturen ("das war falsch", "stimmt nicht", "ich meinte ...").
+# Nur dann wird die zuletzt ausgefuehrte Aktion als Lektion gespeichert.
+_CORRECTION_RE = re.compile(
+    r"\b(?:das\s+(?:ist|war)\s+(?:falsch|quatsch|nicht\s+richtig)"
+    r"|(?:das\s+)?stimmt\s+(?:so\s+)?nicht"
+    r"|nicht\s+richtig|falsch\s+verstanden|ich\s+meinte"
+    r"|war\s+(?:so\s+)?falsch|so\s+nicht|nochmal\s+richtig)\b",
+    re.IGNORECASE,
+)
+
 # Hinweise auf Mehrfach-Aufgaben in einem Satz (Multitasking-Kette).
 _CHAIN_HINT_RE = re.compile(
     r"\b(?:und\s+(?:dann|danach)|dann|danach|anschliessend|anschlie\u00dfend"
@@ -258,6 +268,11 @@ class Agent(QObject):
         self._confirm_event = threading.Event()
         self._confirm_result = False
         self._confirm_cache: Dict[tuple, bool] = {}
+        # Lern-Schleife: letzte Tool-Aktion + Anfrage, damit eine spaetere
+        # Nutzer-Korrektur ("das war falsch") genau dazu gespeichert wird.
+        self._last_tool_step: Optional[Tuple[str, Dict[str, Any]]] = None
+        self._last_request: str = ""
+        self._last_tool_at: float = 0.0
         # _cancel wurde oben bereits angelegt und an den Client gehaengt.
         # Quelle der aktuellen Anfrage ('gui' | 'telegram' ...). Wird von
         # der Telegram-Bridge gesetzt, damit Bestaetigungen an den richtigen
@@ -536,10 +551,73 @@ class Agent(QObject):
             parts.append(text)
         return "\n".join(parts) if parts else "Erledigt."
 
+    # ------------------------------------------------------------------
+    def _track_tool(
+        self,
+        name: str,
+        arguments: Optional[Dict[str, Any]],
+        success: bool,
+        result_text: str,
+        request: str,
+        executed: List[Tuple[str, Dict[str, Any]]],
+    ) -> None:
+        """Verbucht ein Tool-Ergebnis in der Lern-Schleife.
+
+        Fehler werden als Lektion gespeichert, ein spaeterer Erfolg desselben
+        Werkzeugs markiert sie als geloest. Erfolgreiche Schritte sammelt der
+        Aufrufer in ``executed`` (daraus entsteht ein wiederverwendbarer
+        Ablauf). Die Lern-Schleife darf einen Auftrag NIE stoeren - alle
+        Fehler hier werden nur protokolliert.
+        """
+        args = dict(arguments or {})
+        executed.append((str(name), args))
+        self._last_tool_step = (str(name), args)
+        self._last_request = request or ""
+        self._last_tool_at = time.time()
+        try:
+            from jarvis.memory.learning import mark_tool_ok, record_tool_error
+
+            if success:
+                mark_tool_ok(name)
+            else:
+                record_tool_error(name, args, result_text, request)
+        except Exception:
+            log.exception("Lern-Schleife: Tool-Ergebnis konnte nicht verbucht werden")
+
+    def _note_correction(self, user_text: str) -> None:
+        """Speichert eine Nutzer-Korrektur zur letzten Tool-Aktion.
+
+        Nur bei klaren Korrekturformulierungen, nur einmal pro Aktion und nur,
+        wenn die Aktion nicht laenger als zehn Minuten her ist.
+        """
+        text = " ".join(user_text.split()) if isinstance(user_text, str) else ""
+        if not text or len(text) > 300 or not _CORRECTION_RE.search(text):
+            return
+        step = self._last_tool_step
+        if step is None or (time.time() - self._last_tool_at) > 600:
+            return
+        try:
+            from jarvis.memory.learning import record_correction
+
+            record_correction(
+                request=self._last_request,
+                correction=text,
+                tool=step[0],
+            )
+        except Exception:
+            log.exception("Lern-Schleife: Korrektur konnte nicht gespeichert werden")
+        finally:
+            self._last_tool_step = None
+
     def _process(self, user_text: str, user_content=None) -> None:
         self._busy = True
         self._cancel.clear()
         self._confirm_cache = {}
+        # Lern-Schleife: Korrektur der letzten Runde verbuchen und die
+        # Tool-Schritte dieser Runde mitschreiben.
+        self._note_correction(user_text)
+        executed: List[Tuple[str, Dict[str, Any]]] = []
+        failed_steps = 0
         self.thinking_changed.emit(True)
         # Stand der History VOR dieser Runde: bei Fehler/Abbruch wird
         # exakt bis zur user-Nachricht dieser Runde zurueckgerollt (nur
@@ -639,6 +717,10 @@ class Agent(QObject):
                         log.info("Direkt-Tool '%s' -> %s", tool_name,
                                  "OK" if success else "FEHLER")
                         self.tool_finished.emit(tool_name, success, result_text)
+                        self._track_tool(tool_name, arguments, success,
+                                         result_text, user_text, executed)
+                        if not success:
+                            failed_steps += 1
                         tag = "[TOOL RESULT]" if success else "[TOOL ERROR]"
                         self.history.append(_tool_result_message(
                             tag, tool_name, result_text,
@@ -761,6 +843,10 @@ class Agent(QObject):
                                 confirm_approved=confirm_approved)
                             log.info("Fallback-Tool '%s' -> %s", tool_name, "OK" if success else "FEHLER")
                             self.tool_finished.emit(tool_name, success, result_text)
+                            self._track_tool(tool_name, arguments, success,
+                                             result_text, user_text, executed)
+                            if not success:
+                                failed_steps += 1
                             tag = "[TOOL RESULT]" if success else "[TOOL ERROR]"
                             self.history.append(
                                 _tool_result_message(tag, tool_name, result_text,
@@ -810,6 +896,10 @@ class Agent(QObject):
                                 confirm_approved=confirm_approved)
                             log.info("Gedaechtnis-Tool '%s' -> %s", tool_name, "OK" if success else "FEHLER")
                             self.tool_finished.emit(tool_name, success, result_text)
+                            self._track_tool(tool_name, arguments, success,
+                                             result_text, user_text, executed)
+                            if not success:
+                                failed_steps += 1
                             tag = "[TOOL RESULT]" if success else "[TOOL ERROR]"
                             self.history.append(
                                 _tool_result_message(tag, tool_name, result_text,
@@ -849,6 +939,10 @@ class Agent(QObject):
                         tag = "[TOOL RESULT]" if success else "[TOOL ERROR]"
                         self.history.append(_tool_result_message(
                             tag, name, result_text, vision_ok=self._vision_ok))
+                        self._track_tool(name, parallel_call.get("arguments"),
+                                         success, result_text, user_text, executed)
+                        if not success:
+                            failed_steps += 1
                     steps += 1
                     self._last_exec_sig = None
                     self._last_exec_result = None
@@ -934,6 +1028,10 @@ class Agent(QObject):
                 timing["tool"] += time.monotonic() - t_tool
                 log.info("Tool '%s' -> %s", tool_name, "OK" if success else "FEHLER")
                 self.tool_finished.emit(tool_name, success, result_text)
+                self._track_tool(tool_name, arguments, success,
+                                 result_text, user_text, executed)
+                if not success:
+                    failed_steps += 1
 
                 tag = "[TOOL RESULT]" if success else "[TOOL ERROR]"
                 self.history.append(_tool_result_message(
@@ -996,6 +1094,17 @@ class Agent(QObject):
                         remember_conversation(user_text, final_answer)
                 except Exception:
                     log.exception("ST-Gedaechtnis konnte nicht geschrieben werden")
+                # Lern-Schleife: eine erfolgreiche mehrstufige Kette wird als
+                # wiederverwendbarer Ablauf gemerkt (Hermes-Idee "skills").
+                if len(executed) >= 2 and failed_steps == 0 and isinstance(
+                    user_text, str
+                ):
+                    try:
+                        from jarvis.memory.learning import record_skill
+
+                        record_skill(user_text, executed)
+                    except Exception:
+                        log.exception("Lern-Schleife: Ablauf nicht gespeichert")
                 self.reply_ready.emit(final_answer)
 
         except LMStudioRequestCancelled:
