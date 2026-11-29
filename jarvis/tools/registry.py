@@ -224,6 +224,7 @@ _ACTION_HINTS = (
     # "dafuer habe ich keine Schnittstelle".
     "kalender", "termin", "eintrag", "eintragen", "trag ", "trage ",
     "werkzeug", "werkstatt", "faehigkeit", "fähigkeit", "skills",
+    "tool", "createn", "login", "einloggen", "anmeld", "kalender",
     "schnittstelle", "zugang", "api", "verbinde", "verbind", "einrichten",
     "konto", "account", "mail", "gmail", "tabelle", "sheets", "dokument",
     "automatisier", "integration", "webhook", "benachrichtig",

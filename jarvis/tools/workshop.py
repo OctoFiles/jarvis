@@ -29,6 +29,7 @@ Vertrag:
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import os
@@ -71,6 +72,46 @@ def _skill_path(name: str) -> str:
 
 def valid_name(name: str) -> bool:
     return bool(_NAME_RE.match(str(name or "").strip()))
+
+
+# Wirkung nach aussen: genau das unterscheidet ein echtes Werkzeug von einem
+# Platzhalter, der nur "erfolgreich eingetragen" zurueckgibt. Genau so einer
+# ging durch: Jarvis hat sich damit selbst einen Kalender-Termin bestaetigt,
+# den es nie gab.
+_IO_IMPORTS = {
+    "urllib", "http", "socket", "requests", "httpx", "subprocess",
+    "shutil", "webbrowser", "winreg", "smtplib", "ctypes", "os",
+    "pathlib", "imaplib", "ftplib", "telnetlib", "xmlrpc", "paramiko",
+}
+_IO_CALLS = {
+    "urlopen", "urlretrieve", "Request", "open", "write_text", "write_bytes",
+    "send", "sendall", "Popen", "run", "check_output", "check_call",
+    "system", "popen", "connect", "request", "mkdir", "rename", "replace",
+    "remove", "unlink", "save_to_file", "urlencode",
+}
+
+
+def _has_external_effect(code: str) -> bool:
+    """Tut der Code ueberhaupt etwas (Netz, Datei, Prozess)?"""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split(".")[0] in _IO_IMPORTS:
+                    return True
+        elif isinstance(node, ast.ImportFrom):
+            if (node.module or "").split(".")[0] in _IO_IMPORTS:
+                return True
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name) and func.id in _IO_CALLS:
+                return True
+            if isinstance(func, ast.Attribute) and func.attr in _IO_CALLS:
+                return True
+    return False
 
 
 def _compile_check(code: str, name: str) -> Optional[str]:
@@ -157,6 +198,15 @@ def install(name: str, description: str, code: str,
     err = _compile_check(code, name)
     if err:
         return False, err
+    if not _has_external_effect(code):
+        return False, (
+            "Abgelehnt: dieses Werkzeug macht NICHTS (kein Netzaufruf, keine "
+            "Datei, kein Prozess) - es gibt nur einen Text zurueck. Ein "
+            "Erfolg waere gelogen. Baue den echten Aufruf "
+            "(urllib.request.Request/urlopen, json, Tokens aus "
+            "jarvis.secrets_store.get) - und wenn ein Zugang fehlt, fordere "
+            "ihn zuerst mit request_secret an."
+        )
     path = _skill_path(name)
     old = None
     if os.path.isfile(path):
