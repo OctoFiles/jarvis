@@ -57,8 +57,10 @@ TOOL = {
     "tier": 2,
 }
 
-SCOPES = ("https://www.googleapis.com/auth/calendar.events "
-          "https://www.googleapis.com/auth/calendar.readonly")
+# Beim Device-Flow (Typ "TVs and Limited Input devices") akzeptiert Google nur
+# bestimmte Scopes: calendar.events wird mit "Invalid device flow scope"
+# abgelehnt, der Vollzugriff "calendar" (lesen + schreiben) geht.
+SCOPES = "https://www.googleapis.com/auth/calendar"
 _DEVICE_URL = "https://oauth2.googleapis.com/device/code"
 _TOKEN_URL = "https://oauth2.googleapis.com/token"
 _API = "https://www.googleapis.com/calendar/v3"
