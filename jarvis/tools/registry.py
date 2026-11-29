@@ -599,6 +599,11 @@ class ToolRegistry:
         tool = self.get(name)
         if tool is None:
             return False
+        # Hauptschalter: "Vor Aktionen nachfragen" aus -> nichts fragen.
+        # Vorher wurden Stufe 3 (und Fernzugriff) unabhaengig von dieser
+        # Einstellung immer bestaetigt - der Schalter tat also nichts.
+        if not bool(getattr(self.settings, "require_confirmation", True)):
+            return False
         if tool.is_risky(dict(args or {})):
             return True
         src = (source or "").strip().lower()
@@ -623,38 +628,30 @@ class ToolRegistry:
         * Unbekannte/nicht eindeutig zuordenbare Quellen: nur Stufe 1.
         """
         tier = getattr(tool, "tier", TIER_MODIFY)
+        # EIN Schalter entscheidet, ob zusaetzlich nachgefragt wird.
+        gate = bool(getattr(self.settings, "require_confirmation", True))
         if source == "gui":
-            if tier >= TIER_DESTRUCTIVE and not confirm_approved:
+            if tier >= TIER_DESTRUCTIVE and gate and not confirm_approved:
                 return (
                     "Diese Aktion (Stufe 3 - zerstoerend/systemkritisch) "
-                    "braucht eine ausdrueckliche Bestaetigung;die lag hier "
-                    "nicht vor. Bitte normal fragen, dann bestaetige ich "
-                    "sicher.")
+                    "braucht eine Bestaetigung. Abschaltbar in den "
+                    "Einstellungen unter 'Vor Aktionen nachfragen'.")
             return None
         if source in REMOTE_SOURCES:
-            if tier >= TIER_DESTRUCTIVE:
-                return (
-                    "Stufe 3 (zerstoerend/systemkritisch) ist über Web/"
-                    "Telegram/Satellit aus Sicherheitsgründen nie erlaubt. "
-                    "Bitte am PC ausfuehren.")
             cap = int(
                 getattr(self.settings, f"remote_{source}_max_tier",
                         TIER_READ) or TIER_READ)
-            if tier == TIER_MODIFY:
-                if cap < TIER_MODIFY:
-                    return (
-                        f"Stufe 2 ist für '{source}' deaktiviert "
-                        "(Einstellung 'remote_{0}_max_tier' = 1). Ich fuhre "
-                        "diese Aktion auch nach Bestataetigung nicht aus."
-                        .format(source))
-                if not confirm_approved:
-                    return (
-                        f"Stufe 2 über '{source}' geht nur mit ausdrücklicher "
-                        "Bestaetigung. Ich habe keine Bestaetigung fuer "
-                        "GENAU diese Aktion erhalten und lasse sie deshalb "
-                        "verfallen.")
-                return None
-            return None  # Stufe 1: immer ok fuer bekannte Quellen
+            cap = max(TIER_READ, min(TIER_DESTRUCTIVE, cap))
+            if tier > cap:
+                return (
+                    f"Stufe {tier} ist fuer '{source}' gesperrt (Einstellung "
+                    f"'remote_{source}_max_tier' = {cap}). Hoehere Stufe dort "
+                    "erlauben, dann geht es sofort.")
+            if gate and tier >= TIER_MODIFY and not confirm_approved:
+                return (
+                    f"Stufe {tier} ueber '{source}' braucht eine Bestaetigung. "
+                    "Abschaltbar ueber 'Vor Aktionen nachfragen'.")
+            return None
         # Unbekannt/leer/nicht zuordenbar: sicherheitshalber nur lesen.
         if tier != TIER_READ:
             return (

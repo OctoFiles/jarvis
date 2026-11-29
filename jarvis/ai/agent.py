@@ -944,6 +944,10 @@ class Agent(QObject):
                         tools_enabled=use_tools,
                         compact=self._use_compact_specs(),
                         build_mode=build_task,
+                        # Schalter "Vor Aktionen nachfragen": aus -> der Prompt
+                        # sagt ausdruecklich, dass direkt gehandelt wird.
+                        auto_approve=not bool(getattr(
+                            self.settings, "require_confirmation", True)),
                     )
                     timing["prompt"] += time.monotonic() - t_prompt
                 messages = [

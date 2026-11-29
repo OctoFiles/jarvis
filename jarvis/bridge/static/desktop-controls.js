@@ -129,7 +129,30 @@
           <label>Wake-Word <input data-key="wake_word" type="text"></label>
           <label>Schwelle <input data-key="wake_threshold" type="number" step="0.05" min="0" max="1"></label>
         </div>
-        <label class="desktop-check"><input data-key="require_confirmation" type="checkbox"> Riskante Aktionen bestätigen</label>
+        <label class="desktop-check"><input data-key="require_confirmation" type="checkbox"> Vor Aktionen nachfragen (aus = alles ohne Rückfrage)</label>
+        <div class="desktop-form-row">
+          <label>Fernzugriff App/Handy
+            <select data-key="remote_web_max_tier">
+              <option value="1">1 – nur lesen</option>
+              <option value="2">2 – ändern</option>
+              <option value="3">3 – alles (System)</option>
+            </select>
+          </label>
+          <label>Fernzugriff Telegram
+            <select data-key="remote_telegram_max_tier">
+              <option value="1">1 – nur lesen</option>
+              <option value="2">2 – ändern</option>
+              <option value="3">3 – alles (System)</option>
+            </select>
+          </label>
+          <label>Fernzugriff Satellit
+            <select data-key="remote_satellite_max_tier">
+              <option value="1">1 – nur lesen</option>
+              <option value="2">2 – ändern</option>
+              <option value="3">3 – alles (System)</option>
+            </select>
+          </label>
+        </div>
         <label class="desktop-check"><input data-key="allow_downloads" type="checkbox"> Automatische Downloads erlauben</label>
         <label class="desktop-check"><input data-key="autostart" type="checkbox"> Mit Windows starten</label>
         <div class="desktop-form-row">
@@ -460,6 +483,10 @@
         if (value === API_KEY_MASK) value = "";
         else if (value.startsWith(API_KEY_MASK)) value = value.slice(API_KEY_MASK.length);
         values[key] = value;
+      } else if (key.endsWith("_tier")) {
+        // Stufen sind Zahlen: als String gespeichert wuerde die
+        // Rechte-Pruefung sie spaeter als Text vergleichen.
+        values[key] = Number(field.value);
       } else {
         values[key] = field.value;
       }
