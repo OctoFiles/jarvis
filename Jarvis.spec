@@ -19,6 +19,13 @@ datas += [('jarvis.ico', '.')]
 # Statische Dateien der Web-Bridge (Handy-Seite). web_bridge.py liest sie aus
 # dem Ordner neben sich (STATIC_DIR) - ohne diese Daten antwortet die EXE auf
 # "/" mit 404, waehrend /api/health weiter funktioniert.
+# TTS-Hilfsskript fuer die Handy-Sprachausgabe: web_bridge laedt es als Datei
+# neben sich (jarvis/tts/_web_synth.py). Fehlte es im Paket, blieb die Stimme
+# im Browser stumm (Log: "Web-TTS-Hilfsskript fehlt").
+_web_synth = os.path.join('jarvis', 'tts', '_web_synth.py')
+if os.path.isfile(_web_synth):
+    datas.append((_web_synth, os.path.join('jarvis', 'tts')))
+
 _web_static = os.path.join('jarvis', 'bridge', 'static')
 if os.path.isdir(_web_static):
     for _f in os.listdir(_web_static):

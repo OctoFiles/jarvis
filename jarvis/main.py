@@ -102,11 +102,31 @@ def _acquire_instance_lock(app: QApplication, notify: bool = True):
     return None, False
 
 
+def _preload_native_modules() -> None:
+    """C-Erweiterungen frueh im Hauptthread importieren.
+
+    In der EXE importieren mehrere Hintergrund-Threads gleichzeitig native
+    Module: edge_tts/aiohttp im TTS-Thread, scipy.stats im Wake-Word-Thread.
+    Dieses Rennen endete reproduzierbar in einem Windows-Access-Violation und
+    beendete Jarvis mitten in einer Antwort (Log: web_crash.log). Wer die
+    Module vor dem Start der Threads laedt, nimmt dem Rennen die Ursache -
+    spaetere Importe sind nur noch Cache-Treffer.
+    """
+    import importlib
+
+    for name in ("aiohttp", "multidict", "edge_tts", "scipy.stats"):
+        try:
+            importlib.import_module(name)
+        except Exception as exc:  # optionale Pakete duerfen fehlen
+            log.debug("Vorladen von %s nicht moeglich: %s", name, exc)
+
+
 def main() -> int:
     global _HEADLESS
     # Die Tauri-Huelle startet nur den Kern; das sichtbare Fenster ist die
     # WebView. Offscreen verhindert ein zweites Qt-Fenster und blendet die
     # transparenten Desktop-Overlays aus (dafuer gibt es bereits Guards).
+    _preload_native_modules()
     _HEADLESS = (
         any(arg == "--headless" for arg in sys.argv[1:])
         or os.environ.get("JARVIS_HEADLESS") == "1"

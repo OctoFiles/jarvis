@@ -125,6 +125,29 @@ def _file_result_answer(text: str, max_items: int = 5) -> str:
     return answer
 
 
+# Werkstatt: "dafuer habe ich keine Schnittstelle" ist ab jetzt eine Ausrede.
+# Erkennt das Modell trotzdem so eine Antwort, bekommt es einen klaren Auftrag
+# (baue es / fordere den Zugang an) statt die Runde damit zu beenden.
+_REFUSAL_RE = re.compile(
+    r"(keine\s+(?:direkte\s+)?(?:schnittstelle|anbindung|verbindung|integration)"
+    r"|keinen?\s+zugriff|keine\s+zugriffsrechte"
+    r"|nicht\s+automatisch\s+(?:anlegen|eintragen|erledigen|moeglich|m\u00f6glich)"
+    r"|leider\s+nicht\s+(?:m\u00f6glich|moeglich)"
+    r"|kann\s+ich\s+(?:dir\s+|das\s+)?(?:leider\s+)?nicht)",
+    re.IGNORECASE,
+)
+
+_CAPABILITY_RE = re.compile(
+    r"\b(kalender|termin|termine|mail|mails|gmail|outlook|google|sheets"
+    r"|tabelle|api|schnittstelle|dienst|konto|verbind\w*|integration"
+    r"|automatisier\w*|webhook|benachrichtig\w*)\b",
+    re.IGNORECASE,
+)
+
+# So oft wird eine Ausrede in einer Runde beanstandet (nie endlos).
+_CAPABILITY_MAX_NUDGES = 2
+
+
 def _tool_call_signature(call: Dict[str, Any]) -> Tuple[str, str]:
     """Eindeutige Signatur eines Tool-Aufrufs (Werkzeug + Argumente)."""
     name = str(call.get("tool") or "")
@@ -673,6 +696,41 @@ class Agent(QObject):
             "Zusammenfassung, solange die Aufgabe nicht fertig ist."
         )
 
+    def _is_capability_refusal(self, answer: str, query: str) -> bool:
+        """Ist die Antwort eine Ausrede zu einer fehlenden Faehigkeit?
+
+        Nur dann, wenn das Werkstatt-Werkzeug ueberhaupt verfuegbar ist und
+        die Anfrage nach einem Dienst/einer Schnittstelle klingt.
+        """
+        if self.registry.get("create_tool") is None:
+            return False
+        text = str(answer or "")
+        if not text.strip():
+            return False
+        if not _REFUSAL_RE.search(text):
+            return False
+        return bool(_CAPABILITY_RE.search(str(query or "")))
+
+    @staticmethod
+    def _capability_nudge() -> str:
+        """Klare Ansage: nicht abwimmeln, sondern bauen oder Zugang anfordern."""
+        return (
+            "[SYSTEM] Diese Antwort ist nicht erlaubt: eine fehlende "
+            "Schnittstelle ist kein Grund abzulehnen - du baust sie. Antworte "
+            "JETZT ausschliesslich mit EINEM JSON-Aufruf, ohne Text davor "
+            "oder danach:\n"
+            "- Zugang/Key noetig: {\"tool\": \"request_secret\", "
+            "\"arguments\": {\"name\": \"GOOGLE_API_KEY\", \"wozu\": "
+            "\"wofuer der Zugang ist\", \"url\": \"https://...\"}}\n"
+            "- sonst direkt bauen: {\"tool\": \"create_tool\", "
+            "\"arguments\": {\"name\": \"kalender_eintrag\", "
+            "\"description\": \"was es tut\", \"code\": \"kompletter "
+            "Python-Code mit TOOL-Dict und run()\", \"test_args\": \"{}\"}}\n"
+            "Erster Schritt darf list_skills sein, wenn du pruefen willst, ob "
+            "es das Werkzeug schon gibt. Frage den Nutzer NICHT, ob du es "
+            "bauen sollst - tu es."
+        )
+
     def _build_finished(self) -> bool:
         """Ist das Ergebnis dieser Runde wirklich fertig?
 
@@ -759,6 +817,7 @@ class Agent(QObject):
             self._build_text = ""
             self._build_html = False
             nudges = 0
+            capability_nudges = 0
             if build_task:
                 log.info("Bau-Modus: bis zu %d Schritte, %.0f s Zeit",
                          max_steps, BUILD_TIME_BUDGET)
@@ -1084,6 +1143,27 @@ class Agent(QObject):
                             int(min(90, 5 + 85.0 * steps / max(max_steps, 1))),
                             f"Schritt {steps + 1} von bis zu {max_steps}",
                         )
+                        continue
+                    if (not build_task
+                            and capability_nudges < _CAPABILITY_MAX_NUDGES
+                            and steps < max_steps - 1
+                            and self._is_capability_refusal(
+                                display_text or raw, user_text)):
+                        # Ausrede statt Bauen: Auftrag erteilen und weiter.
+                        capability_nudges += 1
+                        log.info(
+                            "Werkstatt: fehlende Faehigkeit erkannt - "
+                            "Werkzeug/Zugang wird verlangt (%d)",
+                            capability_nudges,
+                        )
+                        self.reply_stream_reset.emit()
+                        self.history.append(
+                            {"role": "assistant", "content": raw})
+                        self.history.append({
+                            "role": "user",
+                            "content": self._capability_nudge(),
+                        })
+                        steps += 1
                         continue
                     final_answer = display_text or raw.strip()
                     break
