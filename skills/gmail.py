@@ -123,10 +123,14 @@ def _liste(query, anzahl):
         return True, "Keine Mail gefunden" + (" fuer '%s'" % query if query else "") + "."
     rows = []
     for mid in ids[:limit]:
-        s, msg = _call("GET", "/messages/" + str(mid), params={
-            "format": "metadata",
-            "metadataHeaders": ["From", "Subject", "Date"],
-        })
+        # metadataHeaders muss MEHRFACH gesendet werden (sonst ignoriert
+        # Gmail den Parameter und liefert keine Kopfzeilen).
+        s, msg = _call("GET", "/messages/" + str(mid), params=[
+            ("format", "metadata"),
+            ("metadataHeaders", "From"),
+            ("metadataHeaders", "Subject"),
+            ("metadataHeaders", "Date"),
+        ])
         if s != 200:
             rows.append("- %s (nicht ladbar)" % mid)
             continue
