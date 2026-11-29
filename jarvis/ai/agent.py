@@ -290,6 +290,10 @@ class Agent(QObject):
         self.task_text: str = ""
         self._build_chars: int = 0
         self._build_last_path: str = ""
+        # Gesamter Inhalt dieser Runde - daraus wird geprueft, ob eine
+        # HTML-Datei wirklich zu Ende geschrieben wurde.
+        self._build_text: str = ""
+        self._build_html: bool = False
         # _cancel wurde oben bereits angelegt und an den Client gehaengt.
         # Quelle der aktuellen Anfrage ('gui' | 'telegram' ...). Wird von
         # der Telegram-Bridge gesetzt, damit Bestaetigungen an den richtigen
@@ -594,8 +598,15 @@ class Agent(QObject):
         executed.append((str(name), args))
         if success and name in ("write_file", "append_file"):
             # Wie viel Inhalt wurde in dieser Runde wirklich geschrieben?
-            # Unter BUILD_MIN_CHARS gilt die Aufgabe als unfertig.
-            self._build_chars += len(str(args.get("content") or ""))
+            # Eine HTML-Datei gilt erst als fertig, wenn sie geschlossen ist
+            # (sonst entsteht eine schwarze Seite mit halbem CSS).
+            content = str(args.get("content") or "")
+            self._build_chars += len(content)
+            if len(self._build_text) < 400000:
+                self._build_text += content
+            target = str(args.get("path") or "").lower()
+            if target.endswith((".html", ".htm")):
+                self._build_html = True
             self._build_last_path = str(args.get("path") or self._build_last_path)
         self._last_tool_step = (str(name), args)
         self._last_request = request or ""
@@ -644,13 +655,42 @@ class Agent(QObject):
             )
         where = f" in '{path}'" if path else ""
         target = path or "index.html"
+        missing = []
+        if self._build_html:
+            low = self._build_text.lower()
+            if "</style>" not in low:
+                missing.append("der Rest des CSS und </style>")
+            if "<body" not in low:
+                missing.append("<body> mit dem eigentlichen Inhalt")
+            if "</body>" not in low or "</html>" not in low:
+                missing.append("</body> und </html>")
+        fehlt = (" Es fehlt noch: " + ", ".join(missing) + ".") if missing else ""
         return (
             f"[SYSTEM] Die Datei{where} hat erst {written} Zeichen und ist damit "
-            "unfertig. Schreibe den NAECHSTEN Abschnitt mit append_file und gib "
+            f"unfertig.{fehlt} Schreibe den NAECHSTEN Teil mit append_file und gib "
             f"BEIDE Argumente an: {{\"path\": \"{target}\", \"content\": "
-            "\"<html...>\"}}. Antworte NUR mit dem JSON-Aufruf - keine "
+            "\"...\"}. Antworte NUR mit dem JSON-Aufruf - keine "
             "Zusammenfassung, solange die Aufgabe nicht fertig ist."
         )
+
+    def _build_finished(self) -> bool:
+        """Ist das Ergebnis dieser Runde wirklich fertig?
+
+        Fuer HTML zaehlt nicht die Zeichenzahl, sondern der Abschluss: eine
+        Datei ohne </style>, <body> oder </html> zeigt im Browser eine leere
+        (schwarze) Seite - genau der Fehler, der als "fertig" durchging.
+        """
+        if not self._build_text:
+            return False
+        if self._build_html:
+            low = self._build_text.lower()
+            return (
+                "</style>" in low
+                and "<body" in low
+                and "</body>" in low
+                and "</html>" in low
+            )
+        return len(self._build_text) >= BUILD_MIN_CHARS
 
     def _note_correction(self, user_text: str) -> None:
         """Speichert eine Nutzer-Korrektur zur letzten Tool-Aktion.
@@ -716,6 +756,8 @@ class Agent(QObject):
             self.task_active = build_task
             self._build_chars = 0
             self._build_last_path = ""
+            self._build_text = ""
+            self._build_html = False
             nudges = 0
             if build_task:
                 log.info("Bau-Modus: bis zu %d Schritte, %.0f s Zeit",
@@ -1023,7 +1065,7 @@ class Agent(QObject):
                             break
                     if (build_task and nudges < BUILD_MAX_NUDGES
                             and steps < max_steps - 1
-                            and self._build_chars < BUILD_MIN_CHARS):
+                            and not self._build_finished()):
                         # Das Modell wollte schon zusammenfassen, obwohl noch
                         # fast nichts auf der Platte steht: weiterarbeiten.
                         nudges += 1

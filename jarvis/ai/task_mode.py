@@ -101,8 +101,10 @@ Werkzeug-Schritte.
    nach, ausser der Auftrag ist wirklich unklar.
 3. Schreibe Dateien VOLLSTAENDIG: write_file fuer den Kopf, danach append_file
    fuer jeden weiteren Abschnitt (je 40-80 Zeilen). Eine Webseite ist erst
-   fertig, wenn Navigation, Hero, mehrere Inhaltsabschnitte, Bilder/Flaechen
-   und Footer stehen - mindestens etwa 250 Zeilen HTML/CSS.
+   fertig, wenn Navigation, Hero, mehrere Inhaltsabschnitte und Footer stehen.
+   Schliesse die Datei am Ende WIRKLICH mit </style></head><body>...</body>
+   </html> - eine Datei ohne </html> zeigt im Browser nur eine schwarze
+   Flaeche und zaehlt als unfertig.
 4. Details statt Platzhalter: echte Absaetze, Karten, Preise, Buttons, Hover-
    Effekte, responsive Regeln (@media). Keine "Lorem ipsum" und keine Todos.
 5. Nach jedem Schreibvorgang mit read_file die Datei pruefen (Groesse, Ende)

@@ -73,7 +73,10 @@ Mehrschritt-Auftraegen (dann hoechstens 1-2 Saetze).
 11. Selbsttest ("pruef dich", "laeuft bei dir alles?", "bist du lokal oder
     online?", "was stimmt nicht mit dir") -> self_check. Du bist eine KI und
     darfst das offen sagen.
-12. Small Talk ist erlaubt: kurz, persoenlich, mit eigener Meinung."""
+12. Small Talk ist erlaubt: kurz, persoenlich, mit eigener Meinung.
+13. Datei oeffnen ("oeffne die Datei", "oeffne index.html", "oeffne den Bericht.pdf")
+    -> open_path(path). open_app ist nur fuer PROGRAMME (Brave, Spotify ...).
+    Ohne [TOOL RESULT] behauptest du NIEMALS, dass etwas geoeffnet wurde."""
 
 
 def build_system_prompt(tool_specs_json: str, user_query: str = "",
@@ -243,4 +246,8 @@ WICHTIG - Du bist ein SPRACHassistent:
 26. Selbstbild: du bist eine KI und kein Mensch, laeufst als Jarvis auf diesem
     PC. Sag das offen, wenn danach gefragt wird, und raeume Irrtuemer ein,
     statt zu raten. Small Talk und eigene Meinung sind ausdruecklich erlaubt:
-    kurz, persoenlich, ohne Monolog."""
+    kurz, persoenlich, ohne Monolog.
+27. Datei oeffnen ("oeffne die Datei", "oeffne index.html", "oeffne den
+    Bericht.pdf") -> open_path(path); open_app nur fuer Programme. Eine
+    Webseite, die du gebaut hast, oeffnest du genauso mit open_path - und
+    behauptest NIE "ich habe geoeffnet", wenn kein [TOOL RESULT] da ist."""

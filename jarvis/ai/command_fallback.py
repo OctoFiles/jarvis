@@ -199,6 +199,20 @@ def _clean_target(target: str) -> str:
 
 def _resolve_open_target(target: str) -> Optional[Tuple[str, dict]]:
     """Macht aus einem Ziel ('chrome', 'youtube.com', 'downloads ordner') ein Tool."""
+    # Lokale Datei? "oeffne apple_style.html" ist KEINE Webadresse - sonst
+    # landet der Nutzer bei https://apple_style.html und die Datei bleibt zu.
+    lower = target.lower()
+    if (
+        re.search(
+            r"\.(?:html?|htm|pdf|txt|md|csv|json|py|ps1|bat|mp4|mp3|wav"
+            r"|png|jpe?g|gif|docx?|xlsx?|pptx?|zip|rar|7z)$",
+            lower,
+        )
+        or "\\" in target
+        or "/" in target
+    ):
+        return "open_path", {"path": target}
+
     # Webadresse?
     if "." in target and " " not in target and not target.endswith(".exe"):
         url = target if target.lower().startswith(("http://", "https://")) else "https://" + target
