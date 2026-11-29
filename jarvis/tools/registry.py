@@ -227,6 +227,7 @@ _ACTION_HINTS = (
     "tool", "createn", "login", "einloggen", "anmeld", "kalender",
     "schnittstelle", "zugang", "api", "verbinde", "verbind", "einrichten",
     "konto", "account", "mail", "gmail", "tabelle", "sheets", "dokument",
+    "drive", "hochladen", "hochlad", "herunterladen", "runterlad", "freigabe",
     "automatisier", "integration", "webhook", "benachrichtig",
 )
 
