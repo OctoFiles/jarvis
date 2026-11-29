@@ -353,12 +353,22 @@ class Transcriber:
     _cuda_broken = False
 
     def __init__(self, model_size: str = "small", device: str = "cpu", compute_type: str = "int8",
-                 allow_downloads: bool = False, cpu_threads: int = 0) -> None:
+                 allow_downloads: bool = False, cpu_threads: int = 0,
+                 cloud_api_key: str = "", stt_engine: str = "auto",
+                 cloud_model: str = "", cloud_base_url: str = "") -> None:
         self.model_size = model_size or "small"
         self.device = device or "cpu"
         self.compute_type = compute_type or "int8"
         self.allow_downloads = bool(allow_downloads)
         self.cpu_threads = max(1, cpu_threads) if cpu_threads else min(8, os.cpu_count() or 4)
+        # Spracherkennung laeuft bevorzugt ueber Gemini: das lokale Whisper
+        # 'small' versteht bei laengerer Rede/Gesang nur noch Bruchstuecke.
+        # Ohne Key oder bei Fehlern (Netz, Kontingent) faellt sie auf Whisper
+        # zurueck, damit Jarvis immer hoert.
+        self.cloud_api_key = (cloud_api_key or "").strip()
+        self.cloud_base_url = (cloud_base_url or "").strip()
+        self.cloud_model = (cloud_model or "gemini-3.5-flash-lite").strip()
+        self.stt_engine = (stt_engine or "auto").strip().lower()
         self._model = None
         self._loaded_size = ""
         # RLock: transcribe() haelt den Lock waehrend der Inferenz, damit
@@ -366,6 +376,24 @@ class Transcriber:
         # freigibt. ensure_loaded() kann so aus transcribe() reentrant
         # aufgerufen werden (z.B. beim CUDA->CPU-Fallback).
         self._lock = threading.RLock()
+
+    def _cloud_enabled(self) -> bool:
+        """True, wenn die Erkennung ueber Gemini laufen soll."""
+        if self.stt_engine in ("local", "whisper", "off") or not self.cloud_api_key:
+            return False
+        if self.stt_engine == "gemini":
+            return True
+        # 'auto': nur wenn der konfigurierte Endpunkt wirklich Gemini ist.
+        from jarvis.voice.cloud_stt import gemini_root
+        return bool(gemini_root(self.cloud_base_url))
+
+    def _cloud_text(self, wav_bytes: bytes, language: str) -> str:
+        from jarvis.voice.cloud_stt import transcribe_wav
+
+        return transcribe_wav(
+            wav_bytes, self.cloud_api_key, model=self.cloud_model,
+            language=language,
+        )
 
     @property
     def is_loaded(self) -> bool:
@@ -499,6 +527,20 @@ class Transcriber:
         if audio is None or audio.size < SAMPLE_RATE // 4:
             return ""
         audio = np.clip(audio.reshape(-1), -1.0, 1.0).astype(np.float32)
+        # Barge-In (quick) bleibt lokal: dort geht es nur um ein Stoppwort,
+        # ein Cloud-Roundtrip waere dafuer zu langsam.
+        if not quick and self._cloud_enabled():
+            try:
+                from jarvis.voice.cloud_stt import wav_bytes_from_pcm
+
+                return self._cloud_text(
+                    wav_bytes_from_pcm(audio, SAMPLE_RATE), language
+                )
+            except Exception as exc:  # noqa: BLE001 - Fallback auf lokales Whisper
+                log.warning(
+                    "Gemini-Spracherkennung fehlgeschlagen (%s) - nutze lokales Whisper",
+                    exc,
+                )
         # Lock ueber Laden + Inferenz: unload() darf das Modell nicht mitten
         # in einer laufenden Erkennung freigeben.
         with self._lock:
@@ -517,6 +559,16 @@ class Transcriber:
             return ""
         wav = self._to_wav(path)
         try:
+            if wav and self._cloud_enabled():
+                try:
+                    from jarvis.voice.cloud_stt import read_wav_bytes
+
+                    return self._cloud_text(read_wav_bytes(wav), language)
+                except Exception as exc:  # noqa: BLE001 - Fallback auf lokal
+                    log.warning(
+                        "Gemini-Spracherkennung fehlgeschlagen (%s) - nutze lokales Whisper",
+                        exc,
+                    )
             with self._lock:
                 self.ensure_loaded(on_progress=on_progress)
                 return self._transcribe_source(wav or path, language=language, on_progress=on_progress)

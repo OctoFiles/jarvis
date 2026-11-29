@@ -824,7 +824,10 @@ class VoiceController(QThread):
 
         self.state_changed.emit("listening")
         tolerance = self._pause_tolerance()
-        max_seconds = 15.0
+        # Vorher 15 s: laengere Aeusserungen (Vortrag, Gesang, Liedtexte) wurden
+        # mitten im Satz abgeschnitten - Jarvis hoerte nur den Anfang. Jetzt
+        # 2 Minuten; beendet wird weiterhin nach der Ruhezeit.
+        max_seconds = 120.0
         started = time.monotonic()
         last_voice = started
         # Selbstregelnde Sprachschwelle. Frueher galt das MINIMUM der

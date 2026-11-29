@@ -182,6 +182,7 @@ class MainWindow(QMainWindow):
             device=self.settings.whisper_device,
             compute_type=self.settings.whisper_compute,
             allow_downloads=self.settings.allow_downloads,
+            **self._stt_cloud_kwargs(),
         )
         self.voice = VoiceController(self.settings, self.transcriber, self)
 
@@ -329,6 +330,21 @@ class MainWindow(QMainWindow):
             log.exception("Satelliten-Server konnte nicht gestartet werden: %s", exc)
 
     # ------------------------------------------------------------------
+    def _stt_cloud_kwargs(self) -> dict:
+        """Argumente fuer die Gemini-Spracherkennung des Transcriber.
+
+        Ohne API-Key oder bei lokalem Modell bleibt es bei Whisper; sonst hoert
+        Gemini direkt auf das Audio (auch Gesang) statt des kleinen
+        Whisper-Modells.
+        """
+        local = bool(getattr(self.settings, "is_local_mode", False))
+        return dict(
+            cloud_api_key="" if local else (self.settings.api_key or ""),
+            stt_engine=getattr(self.settings, "stt_engine", "auto"),
+            cloud_model=getattr(self.settings, "stt_model", "gemini-3.5-flash-lite"),
+            cloud_base_url="" if local else (self.settings.api_base_url or ""),
+        )
+
     def _make_client(self) -> LMStudioClient:
         """LLM-Client fuer die gewaehlte Betriebsart bauen.
 
@@ -2924,6 +2940,7 @@ class MainWindow(QMainWindow):
                 device=self.settings.whisper_device,
                 compute_type=self.settings.whisper_compute,
                 allow_downloads=self.settings.allow_downloads,
+                **self._stt_cloud_kwargs(),
             )
             self.voice._transcriber = self.transcriber
             if old is not None and old is not self.transcriber:

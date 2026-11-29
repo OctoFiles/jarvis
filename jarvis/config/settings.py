@@ -180,6 +180,11 @@ class Settings:
     whisper_device: str = "auto"
     whisper_compute: str = "float32"
     stt_language: str = "de"
+    # Spracherkennung: "auto" = Gemini, wenn ein API-Key gesetzt ist, sonst
+    # lokales Whisper. "gemini"/"local" erzwingen den jeweiligen Weg.
+    # Gemini versteht auch laengere Rede und Gesang, Whisper 'small' nicht.
+    stt_engine: str = "auto"
+    stt_model: str = "gemini-3.5-flash-lite"
     # Ruhezeit, bis eine Aeusserung als fertig gilt (Sekunden). Beim Sprechen
     # entstehen Pausen ("ich moechte ... aeh ... die Datei oeffnen"); 1,2 s
     # haben solche Saetze mitten im Satz abgeschnitten.

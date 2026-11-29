@@ -512,10 +512,11 @@ async function toggleRec() {
     };
     rec.start();
     recState(true);
-    // Notbremse: nie laenger als 60 Sekunden am Stueck aufnehmen.
+    // Notbremse: nie laenger als 5 Minuten am Stueck aufnehmen (laengere
+    // Sprache/Gesang passt sonst nicht durch die Erkennung).
     recTimer = setTimeout(() => {
       if (mediaRec && mediaRec.state === "recording") mediaRec.stop();
-    }, 60000);
+    }, 300000);
   } catch (e) {
     stopRecTracks();
     mediaRec = null;
