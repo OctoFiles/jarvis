@@ -43,6 +43,13 @@ TOOL = {
         "action": {"type": "string", "description": "status | login | termin | liste"},
         "titel": {"type": "string", "description": "Titel des Termins (action=termin)"},
         "start": {"type": "string", "description": "Beginn, z.B. '2026-11-30 06:00', 'morgen 8 Uhr' oder ISO mit Offset"},
+        "startzeit": {"type": "string", "description": "Beginn (Alias fuer start), auch '2026-11-30T17:00:00+01:00'"},
+        "beginn": {"type": "string", "description": "Beginn (Alias fuer start)"},
+        "von": {"type": "string", "description": "Beginn (Alias fuer start)"},
+        "endzeit": {"type": "string", "description": "Ende (optional), z.B. '2026-11-30T18:00:00+01:00' oder '18 Uhr'"},
+        "ende": {"type": "string", "description": "Ende (Alias fuer endzeit)"},
+        "bis": {"type": "string", "description": "Ende (Alias fuer endzeit)"},
+        "dauer": {"type": "integer", "description": "Dauer in Minuten (Alias fuer dauer_minuten)"},
         "zeit": {"type": "string", "description": "Beginn (Alias fuer start), z.B. '30.11.2026 12:00' oder 'morgen 8 Uhr'"},
         "datum": {"type": "string", "description": "Nur Datum, z.B. '30.11.2026' (wird mit uhrzeit kombiniert)"},
         "uhrzeit": {"type": "string", "description": "Nur Uhrzeit, z.B. '08:00' oder '8 Uhr'"},
@@ -284,53 +291,124 @@ def _local_tz():
     return _dt.datetime.now().astimezone().tzinfo
 
 
+_REL_RE = re.compile(
+    r"^(heute|morgen|uebermorgen|übermorgen)"
+    r"(?:\s+(abend|morgen|frueh|früh|nachmittag|mittag))?\b[\s,]*", re.I)
+_WEEKDAY_RE = re.compile(
+    r"^(?:(?:am|den|dem|kommenden|naechsten|nächsten)\s+)?"
+    r"(montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonnabend|sonntag)"
+    r"\b[\s,]*", re.I)
+_WEEKDAY_INDEX = {"montag": 0, "dienstag": 1, "mittwoch": 2, "donnerstag": 3,
+                  "freitag": 4, "samstag": 5, "sonnabend": 5, "sonntag": 6}
+_LEAD_FILLER = re.compile(r"^(am|an|den|dem|um|fuer|für|ab|zum|zur)\s+", re.I)
+
+
+def _clean(text):
+    """Fuellwoerter/Leerzeichen weg, damit 'am 30.11. um 17 Uhr' lesbar wird."""
+    raw = str(text or "").replace("\u00a0", " ").strip()
+    for _ in range(3):
+        new = _LEAD_FILLER.sub("", raw).strip()
+        if new == raw:
+            break
+        raw = new
+    return raw
+
+
+def _clock(text, default_hour=9):
+    """Uhrzeit aus einem Resttext: '17:00', '17.30 Uhr', '17 uhr', 'abends'."""
+    low = str(text or "").lower()
+    hit = re.search(r"(\d{1,2})(?:\s*[:.]\s*(\d{2}))?", low)
+    if not hit:
+        if "abend" in low or "nachmittag" in low:
+            return 18, 0
+        if "frueh" in low or "früh" in low or "morgen" in low:
+            return 8, 0
+        return default_hour, 0
+    hour, minute = int(hit.group(1)), int(hit.group(2) or 0)
+    if hour <= 12 and re.search(r"abend|nachmittag|\bpm\b", low) and hour < 12:
+        hour += 12
+    return hour, minute
+
+
+def _combine(base_date, hour, minute):
+    try:
+        return _dt.datetime.combine(
+            base_date, _dt.time(hour, minute)
+        ).replace(tzinfo=_local_tz())
+    except ValueError:
+        return None
+
+
 def _parse_start(text):
-    raw = str(text or "").strip()
+    raw = _clean(text)
     if not raw:
         return None
     low = raw.lower()
     # Umgangssprache: "heute 8 uhr", "morgen 6:30", "uebermorgen 9 Uhr"
-    rel = re.match(r"^(heute|morgen|uebermorgen|übermorgen|abend|heute abend)\b[\s,]*", low)
+    rel = _REL_RE.match(raw)
     if rel:
-        word = rel.group(1)
+        word = rel.group(1).lower()
+        part = (rel.group(2) or "").lower()
         days = 0 if word == "heute" else (1 if word == "morgen" else 2)
-        rest = raw[rel.end():].strip()
-        hit = re.search(r"(\d{1,2})(?:[:.](\d{2}))?", rest)
-        hour = int(hit.group(1)) if hit else 9
-        minute = int(hit.group(2) or 0) if hit else 0
-        if "abend" in word and not hit:
-            hour = 18
+        default = 18 if part in ("abend", "nachmittag") else (
+            8 if part in ("morgen", "frueh", "früh") else 9)
+        hour, minute = _clock(raw[rel.end():], default)
         base = (_dt.datetime.now() + _dt.timedelta(days=days)).date()
-        try:
-            return _dt.datetime.combine(base, _dt.time(hour, minute)).replace(tzinfo=_local_tz())
-        except ValueError:
-            return None
+        return _combine(base, hour, minute)
+    # Wochentag: "Montag 8 Uhr", "am Freitag um 17 Uhr"
+    wd = _WEEKDAY_RE.match(raw)
+    if wd:
+        target = _WEEKDAY_INDEX[wd.group(1).lower()]
+        today = _dt.datetime.now().date()
+        ahead = (target - today.weekday()) % 7
+        hour, minute = _clock(raw[wd.end():])
+        return _combine(today + _dt.timedelta(days=ahead), hour, minute)
     # "8 uhr" = heute um 8
-    bare = re.fullmatch(r"(\d{1,2})(?:[:.](\d{2}))?\s*(uhr)?", low)
+    bare = re.fullmatch(r"(\d{1,2})(?:[:.](\d{2}))?\s*(uhr|h)?", low)
     if bare:
         hour, minute = int(bare.group(1)), int(bare.group(2) or 0)
         today = _dt.datetime.now()
-        try:
-            return today.replace(hour=hour, minute=minute, second=0, microsecond=0,
-                                 tzinfo=_local_tz())
-        except ValueError:
-            return None
+        return _combine(today.date(), hour, minute)
     native = raw.replace("Z", "+00:00")
+    # "um"/"uhr" sind Fuellwoerter: "30.11. um 17 Uhr" -> "30.11. 17"
+    native = re.sub(r"\b(uhr|um)\b\s*", " ", native, flags=re.I)
+    native = re.sub(r"\s+", " ", native.replace(",", " ")).strip()
+    # Datum ohne Jahr: "30.11. 17:00", "30.11."
+    short = re.fullmatch(
+        r"(\d{1,2})\.\s*(\d{1,2})\.(?:\s*(\d{1,2})(?:[:.](\d{2}))?)?", native)
+    if short:
+        day, month = int(short.group(1)), int(short.group(2))
+        hour, minute = int(short.group(3) or 0), int(short.group(4) or 0)
+        year = _dt.datetime.now().year
+        dt = _combine_ymd(year, month, day, hour, minute)
+        if dt is None:
+            return None
+        if dt < _dt.datetime.now().astimezone() - _dt.timedelta(days=1):
+            dt = _combine_ymd(year + 1, month, day, hour, minute) or dt
+        return dt
     for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M",
-                "%d.%m.%Y %H:%M", "%d.%m.%Y", "%Y-%m-%d", "%H:%M"):
+                "%d.%m.%Y %H:%M", "%d.%m.%Y %H", "%Y-%m-%d %H",
+                "%d.%m.%Y", "%Y-%m-%d", "%H:%M"):
         try:
             dt = _dt.datetime.strptime(native, fmt)
         except ValueError:
             continue
         if fmt == "%H:%M":
-            today = _dt.datetime.now()
-            dt = today.replace(hour=dt.hour, minute=dt.minute, second=0, microsecond=0)
+            dt = _dt.datetime.now().replace(hour=dt.hour, minute=dt.minute,
+                                            second=0, microsecond=0)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=_local_tz())
         return dt
     try:
         dt = _dt.datetime.fromisoformat(native)
         return dt if dt.tzinfo else dt.replace(tzinfo=_local_tz())
+    except ValueError:
+        return None
+
+
+def _combine_ymd(year, month, day, hour, minute):
+    try:
+        return _dt.datetime(year, month, day, hour, minute).replace(tzinfo=_local_tz())
     except ValueError:
         return None
 
@@ -367,13 +445,35 @@ def _status():
                    "Eingabefelder.")
 
 
-def _create_event(titel, start, dauer_minuten):
+def _parse_end(text, begin):
+    """Ende lesen; reine Uhrzeit bekommt das Datum des Beginns."""
+    raw = _clean(text)
+    if not raw:
+        return None
+    parsed = _parse_start(raw)
+    if parsed is None:
+        return None
+    has_date = re.search(
+        r"\d{1,2}\.\s*\d{1,2}\.|\d{4}-\d{2}-\d{2}"
+        r"|heute|morgen|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag",
+        raw, re.I)
+    if not has_date and parsed.date() != begin.date():
+        parsed = _combine(begin.date(), parsed.hour, parsed.minute)
+    return parsed
+
+
+def _create_event(titel, start, dauer_minuten, ende=""):
     begin = _parse_start(start)
     if begin is None:
-        return False, (f"Zeit '{start}' konnte ich nicht lesen. Beispiel: "
-                       "'2026-11-30 06:00' oder 'morgen 8 Uhr'.")
+        shown = ("'" + str(start).strip() + "'") if str(start or "").strip() else "nichts"
+        return False, (
+            "Keinen Beginn erkannt (erhalten: %s). Geht so: "
+            "startzeit='2026-11-30T17:00:00+01:00' oder datum='30.11.2026' "
+            "mit uhrzeit='17:00' oder 'morgen 17 Uhr'." % shown)
     minutes = int(dauer_minuten or 60)
-    end = begin + _dt.timedelta(minutes=max(5, min(24 * 60, minutes)))
+    end = _parse_end(ende, begin)
+    if end is None or end <= begin:
+        end = begin + _dt.timedelta(minutes=max(5, min(24 * 60, minutes)))
     body = {
         "summary": str(titel or "Termin"),
         "start": {"dateTime": begin.isoformat()},
@@ -418,22 +518,24 @@ def _list_events(tage):
     return True, f"Naechste Termine ({len(rows)}):\n" + "\n".join(rows)
 
 
-def _join_time(start, zeit, datum, uhrzeit):
-    """Modelle schicken die Zeit mal als start, mal als zeit/datum/uhrzeit."""
-    for value in (start, zeit):
-        if str(value or "").strip():
-            return str(value).strip()
+def _join_time(datum, uhrzeit, *times):
+    """Modelle schicken die Zeit unter wechselnden Namen - alles einsammeln."""
     day = str(datum or "").strip()
     clock = str(uhrzeit or "").strip()
     if day and clock:
         return day + " " + clock
+    for value in times:
+        if str(value or "").strip():
+            return str(value).strip()
     return day or clock
 
 
 def run(action: str = "status", titel: str = "", start: str = "",
         dauer_minuten: int = 60, tage: int = 7, client_json: str = "",
         zeit: str = "", datum: str = "", uhrzeit: str = "",
-        beschreibung: str = ""):
+        beschreibung: str = "", startzeit: str = "", beginn: str = "",
+        von: str = "", endzeit: str = "", ende: str = "", bis: str = "",
+        dauer: int = 0):
     what = str(action or "status").strip().lower()
     if what in ("status", "stand"):
         return _status()
@@ -443,8 +545,12 @@ def run(action: str = "status", titel: str = "", start: str = "",
                 "anlegen", "add", "termin_erstellen", "termin_eintragen"):
         if not _token():
             return False, _hint_missing_token()
-        return _create_event(titel, _join_time(start, zeit, datum, uhrzeit),
-                             dauer_minuten)
+        return _create_event(
+            titel,
+            _join_time(datum, uhrzeit, start, startzeit, beginn, von, zeit),
+            int(dauer or dauer_minuten or 60),
+            _join_time("", "", endzeit, ende, bis),
+        )
     if what in ("liste", "list", "termine"):
         if not _token():
             return False, _hint_missing_token()
