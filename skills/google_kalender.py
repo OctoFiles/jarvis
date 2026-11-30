@@ -22,6 +22,7 @@ import datetime as _dt
 import glob
 import json
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -41,7 +42,10 @@ TOOL = {
     "parameters": {
         "action": {"type": "string", "description": "status | login | termin | liste"},
         "titel": {"type": "string", "description": "Titel des Termins (action=termin)"},
-        "start": {"type": "string", "description": "Beginn, z.B. '2026-11-30 06:00' oder ISO mit Offset"},
+        "start": {"type": "string", "description": "Beginn, z.B. '2026-11-30 06:00', 'morgen 8 Uhr' oder ISO mit Offset"},
+        "zeit": {"type": "string", "description": "Beginn (Alias fuer start), z.B. '30.11.2026 12:00' oder 'morgen 8 Uhr'"},
+        "datum": {"type": "string", "description": "Nur Datum, z.B. '30.11.2026' (wird mit uhrzeit kombiniert)"},
+        "uhrzeit": {"type": "string", "description": "Nur Uhrzeit, z.B. '08:00' oder '8 Uhr'"},
         "dauer_minuten": {"type": "integer", "description": "Dauer in Minuten (Standard 60)"},
         "tage": {"type": "integer", "description": "action=liste: wie viele Tage voraus (Standard 7)"},
         "client_json": {
@@ -284,6 +288,33 @@ def _parse_start(text):
     raw = str(text or "").strip()
     if not raw:
         return None
+    low = raw.lower()
+    # Umgangssprache: "heute 8 uhr", "morgen 6:30", "uebermorgen 9 Uhr"
+    rel = re.match(r"^(heute|morgen|uebermorgen|übermorgen|abend|heute abend)\b[\s,]*", low)
+    if rel:
+        word = rel.group(1)
+        days = 0 if word == "heute" else (1 if word == "morgen" else 2)
+        rest = raw[rel.end():].strip()
+        hit = re.search(r"(\d{1,2})(?:[:.](\d{2}))?", rest)
+        hour = int(hit.group(1)) if hit else 9
+        minute = int(hit.group(2) or 0) if hit else 0
+        if "abend" in word and not hit:
+            hour = 18
+        base = (_dt.datetime.now() + _dt.timedelta(days=days)).date()
+        try:
+            return _dt.datetime.combine(base, _dt.time(hour, minute)).replace(tzinfo=_local_tz())
+        except ValueError:
+            return None
+    # "8 uhr" = heute um 8
+    bare = re.fullmatch(r"(\d{1,2})(?:[:.](\d{2}))?\s*(uhr)?", low)
+    if bare:
+        hour, minute = int(bare.group(1)), int(bare.group(2) or 0)
+        today = _dt.datetime.now()
+        try:
+            return today.replace(hour=hour, minute=minute, second=0, microsecond=0,
+                                 tzinfo=_local_tz())
+        except ValueError:
+            return None
     native = raw.replace("Z", "+00:00")
     for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M",
                 "%d.%m.%Y %H:%M", "%d.%m.%Y", "%Y-%m-%d", "%H:%M"):
@@ -340,7 +371,7 @@ def _create_event(titel, start, dauer_minuten):
     begin = _parse_start(start)
     if begin is None:
         return False, (f"Zeit '{start}' konnte ich nicht lesen. Beispiel: "
-                       "'2026-11-30 06:00'.")
+                       "'2026-11-30 06:00' oder 'morgen 8 Uhr'.")
     minutes = int(dauer_minuten or 60)
     end = begin + _dt.timedelta(minutes=max(5, min(24 * 60, minutes)))
     body = {
@@ -387,17 +418,33 @@ def _list_events(tage):
     return True, f"Naechste Termine ({len(rows)}):\n" + "\n".join(rows)
 
 
+def _join_time(start, zeit, datum, uhrzeit):
+    """Modelle schicken die Zeit mal als start, mal als zeit/datum/uhrzeit."""
+    for value in (start, zeit):
+        if str(value or "").strip():
+            return str(value).strip()
+    day = str(datum or "").strip()
+    clock = str(uhrzeit or "").strip()
+    if day and clock:
+        return day + " " + clock
+    return day or clock
+
+
 def run(action: str = "status", titel: str = "", start: str = "",
-        dauer_minuten: int = 60, tage: int = 7, client_json: str = ""):
+        dauer_minuten: int = 60, tage: int = 7, client_json: str = "",
+        zeit: str = "", datum: str = "", uhrzeit: str = "",
+        beschreibung: str = ""):
     what = str(action or "status").strip().lower()
     if what in ("status", "stand"):
         return _status()
     if what in ("login", "anmelden", "einloggen"):
         return _login_step(client_json)
-    if what in ("termin", "eintrag", "create", "neu"):
+    if what in ("termin", "eintrag", "create", "neu", "erstellen", "eintragen",
+                "anlegen", "add", "termin_erstellen", "termin_eintragen"):
         if not _token():
             return False, _hint_missing_token()
-        return _create_event(titel, start, dauer_minuten)
+        return _create_event(titel, _join_time(start, zeit, datum, uhrzeit),
+                             dauer_minuten)
     if what in ("liste", "list", "termine"):
         if not _token():
             return False, _hint_missing_token()

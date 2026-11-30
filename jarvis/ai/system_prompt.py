@@ -1,6 +1,7 @@
 """System-Prompt fuer das lokale Modell in LM Studio (kompakt = schnell)."""
 from __future__ import annotations
 
+import datetime
 import re
 from typing import Optional, Set
 
@@ -137,7 +138,19 @@ def build_system_prompt(tool_specs_json: str, user_query: str = "",
             "Sperre. Prozesse beenden (kill_process), Dateien loeschen, "
             "Einstellungen aendern und Dienst-Anmeldungen sind erlaubt."
         )
-    context_block = (memory_block + (("\n\n" + learning) if learning else "")
+    # Ohne Datum rechnet das Modell "morgen" falsch (Termin landete am
+    # falschen Tag). Datum und Uhrzeit stehen deshalb in jedem Prompt.
+    now = datetime.datetime.now()
+    weekday = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag",
+               "Samstag", "Sonntag"][now.weekday()]
+    date_block = ("\n\n# Jetzt\nHeute ist %s, der %s, %s Uhr. Rechne 'heute', "
+                  "'morgen', 'uebermorgen' und Wochentage immer ab diesem "
+                  "Zeitpunkt. Bei Datums-/Zeitangaben lieber das Wort "
+                  "weitergeben (z.B. start='morgen 8 Uhr') als selbst "
+                  "umzurechnen." % (weekday, now.strftime("%d.%m.%Y"),
+                                    now.strftime("%H:%M")))
+    context_block = (date_block + memory_block
+                     + (("\n\n" + learning) if learning else "")
                      + auto_block)
     if not tools_enabled:
         return SMALL_TALK_PROMPT.format(memory_block=context_block)
