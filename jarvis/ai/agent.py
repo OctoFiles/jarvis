@@ -725,9 +725,65 @@ class Agent(QObject):
             return False
         return bool(_CAPABILITY_RE.search(str(query or "")))
 
+    # Welches Werkzeug deckt welchen Dienst ab? Ohne das baute die Werkstatt
+    # ein zweites Kalender-Werkzeug ("google_kalender_abrufen"), obwohl
+    # google_kalender laengst angemeldet und einsatzbereit war.
+    _SERVICE_TOOLS = (
+        (r"kalender|termin\w*", ("google_kalender",)),
+        (r"keep|merkzettel|einkaufsliste", ("google_keep",)),
+        (r"gmail|\bmails?\b|postfach|posteingang", ("gmail",)),
+        (r"\bdrive\b|cloud[- ]?speicher|hochladen|herunterladen", ("drive",)),
+        (r"google|konto|account", ("google_konto", "google_kalender",
+                                   "google_keep", "gmail", "drive")),
+    )
+
+    def _existing_service_tools(self, text: str) -> List[str]:
+        """Registrierte Werkzeuge, die den angesprochenen Dienst abdecken."""
+        low = str(text or "").lower()
+        found: List[str] = []
+        for pattern, names in self._SERVICE_TOOLS:
+            if not re.search(pattern, low):
+                continue
+            for name in names:
+                if name not in found and self.registry.get(name) is not None:
+                    found.append(name)
+        return found
+
     @staticmethod
-    def _capability_nudge() -> str:
-        """Klare Ansage: nicht abwimmeln, sondern bauen oder Zugang anfordern."""
+    def _example_args(tool) -> str:
+        """Beispielargumente fuer die Nudge - passend zu den Parametern."""
+        params = tool.parameters or {}
+        if "action" in params:
+            action = (params["action"].get("enum") or ["liste"])[0]
+            return '{"action": "%s"}' % action
+        filled = {}
+        for name in (tool.required or []):
+            filled[name] = "..."
+        return json.dumps(filled, ensure_ascii=False)
+
+    def _capability_nudge(self, answer: str = "", query: str = "") -> str:
+        """Klare Ansage: erst vorhandene Werkzeuge nutzen, sonst bauen."""
+        have = self._existing_service_tools(str(answer) + " " + str(query))
+        if have:
+            rows = []
+            for name in have:
+                tool = self.registry.get(name)
+                rows.append("- %s (Parameter: %s): %s" % (
+                    name, ", ".join(tool.parameters) or "keine",
+                    (tool.description or "").replace("\n", " ")[:160]))
+            first = self.registry.get(have[0])
+            return (
+                "[SYSTEM] Fuer diesen Wunsch gibt es BEREITS fertige Werkzeuge "
+                "- sie sind angemeldet und funktionieren:\n"
+                + "\n".join(rows)
+                + "\nAntworte JETZT ausschliesslich mit EINEM JSON-Aufruf auf "
+                "eines davon, z.B. {\"tool\": \"%s\", \"arguments\": %s}. "
+                "Fordere KEINEN neuen Zugang an, baue KEIN zweites Werkzeug und "
+                "sage nicht, du haettest keinen Zugriff. Nur wenn das Werkzeug "
+                "selbst einen Fehler oder eine fehlende Anmeldung meldet, darfst "
+                "du handeln (action='login' bzw. request_secret)."
+                % (have[0], self._example_args(first))
+            )
         return (
             "[SYSTEM] Diese Antwort ist nicht erlaubt: eine fehlende "
             "Schnittstelle ist kein Grund abzulehnen - du baust sie. Antworte "
@@ -1169,17 +1225,21 @@ class Agent(QObject):
                                 display_text or raw, user_text)):
                         # Ausrede statt Bauen: Auftrag erteilen und weiter.
                         capability_nudges += 1
+                        existing = self._existing_service_tools(
+                            str(display_text or raw) + " " + str(user_text))
                         log.info(
                             "Werkstatt: fehlende Faehigkeit erkannt - "
-                            "Werkzeug/Zugang wird verlangt (%d)",
+                            "Werkzeug/Zugang wird verlangt (%d, vorhanden: %s)",
                             capability_nudges,
+                            ", ".join(existing) or "keins",
                         )
                         self.reply_stream_reset.emit()
                         self.history.append(
                             {"role": "assistant", "content": raw})
                         self.history.append({
                             "role": "user",
-                            "content": self._capability_nudge(),
+                            "content": self._capability_nudge(
+                                display_text or raw, user_text),
                         })
                         steps += 1
                         continue

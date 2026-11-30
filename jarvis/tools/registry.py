@@ -104,6 +104,16 @@ _TOOL_ALIASES: Dict[str, tuple] = {
     "maximier": ("maximize_window", "window_control"),
     "notiz": ("take_note", "show_notes"),
     "notizen": ("show_notes", "take_note"),
+    # Google-Dienste: ohne diese Zuordnung fehlte das fertige Werkzeug in der
+    # Liste, sobald die Spracherkennung "Termine" verstuemmelte.
+    "kalender": ("google_kalender",),
+    "termin": ("google_kalender",),
+    "termine": ("google_kalender",),
+    "keep": ("google_keep",),
+    "gmail": ("gmail",),
+    "mail": ("gmail",),
+    "drive": ("drive",),
+    "google": ("google_konto", "google_kalender", "google_keep", "gmail", "drive"),
     "merke": ("memory_save",),
     "pruef": ("self_check",),
     "prüf": ("self_check",),
