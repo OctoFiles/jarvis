@@ -228,6 +228,7 @@ _ACTION_HINTS = (
     "schnittstelle", "zugang", "api", "verbinde", "verbind", "einrichten",
     "konto", "account", "mail", "gmail", "tabelle", "sheets", "dokument",
     "drive", "hochladen", "hochlad", "herunterladen", "runterlad", "freigabe",
+    "keep", "notiz", "notizen", "merkzettel", "einkaufsliste",
     "automatisier", "integration", "webhook", "benachrichtig",
 )
 

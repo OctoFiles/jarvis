@@ -2,15 +2,24 @@
 import os
 from importlib.util import find_spec
 
-from PyInstaller.utils.hooks import collect_all, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
 
 datas = []
 binaries = []
-hiddenimports = ['pycaw', 'comtypes', 'piper', 'faster_whisper', 'ctranslate2', 'onnxruntime', 'soundfile', 'PySide6.QtMultimedia', 'kokoro_onnx', 'phonemizer', 'pyautogui', 'h2']
+hiddenimports = ['pycaw', 'comtypes', 'piper', 'faster_whisper', 'ctranslate2', 'onnxruntime', 'soundfile', 'PySide6.QtMultimedia', 'kokoro_onnx', 'phonemizer', 'pyautogui', 'h2', 'gkeepapi', 'gpsoauth']
 # Eigene Module komplett einpacken: einige werden erst zur Laufzeit per
 # importlib geladen (jarvis.gui.plasma.*, jarvis.gui.*) und sind fuer die
 # statische Analyse unsichtbar - sonst fehlen sie in der EXE.
 hiddenimports += collect_submodules('jarvis')
+
+# Google Keep (gkeepapi/gpsoauth) liest seine Version ueber importlib.metadata -
+# ohne die dist-info im Paket scheitert der Import in der EXE mit
+# "No package metadata was found for gpsoauth".
+for _pkg in ('gkeepapi', 'gpsoauth', 'future', 'requests'):
+    try:
+        datas += copy_metadata(_pkg)
+    except Exception:
+        pass
 
 # Icon fuer Tray und Fenster mitliefern (project_root() zeigt beim Build auf
 # den _internal-Ordner).

@@ -1,0 +1,328 @@
+"""Google Keep: echte Notizen anlegen, lesen, suchen, abhaken, loeschen.
+
+Google hat fuer private Konten KEINE oeffentliche Keep-API (die offizielle
+keep.googleapis.com gilt nur fuer Workspace-Enterprise). Dieses Werkzeug nutzt
+deshalb den inoffiziellen Client ``gkeepapi``, der die Keep-App nachbildet.
+
+Anmeldung (einmalig):
+* Google-Konto -> Sicherheit -> App-Passwoerter (16 Zeichen). Das Passwort
+  wird NUR fuer die eine Anmeldung benutzt und danach aus dem Tresor geloescht.
+* Gespeichert bleibt der sogenannte Master-Token (GOOGLE_KEEP_MASTER) plus
+  die Adresse (GOOGLE_KEEP_EMAIL). Damit laufen alle Aktionen ohne Nachfrage.
+
+Fehlt der Token, oeffnet action='login' die Eingabefelder im Jarvis-Fenster.
+"""
+from __future__ import annotations
+
+import json
+import urllib.request
+import uuid
+
+from jarvis import secrets_store
+
+TOOL = {
+    "name": "google_keep",
+    "description": (
+        "Echter Google Keep: action='erstellen' legt eine Notiz an (titel, "
+        "inhalt), action='liste' zeigt die Notizen, action='suchen' sucht "
+        "(query), action='abhaken' archiviert eine Notiz, action='loeschen' "
+        "entfernt sie, action='login' meldet das Konto einmalig an, "
+        "action='status' sagt, ob Keep bereit ist."
+    ),
+    "parameters": {
+        "action": {"type": "string",
+                   "description": "status | login | erstellen | liste | suchen | abhaken | loeschen"},
+        "titel": {"type": "string",
+                  "description": "Titel der Notiz (action=erstellen/abhaken/loeschen)"},
+        "inhalt": {"type": "string",
+                   "description": "Text der Notiz (action=erstellen)"},
+        "query": {"type": "string",
+                  "description": "Suchbegriff (action=suchen)"},
+        "limit": {"type": "integer",
+                  "description": "Wie viele Notizen anzeigen (Standard 10)"},
+        "email": {"type": "string",
+                  "description": "action=login: Google-Adresse (sonst automatisch)"},
+        "passwort": {"type": "string",
+                     "description": "action=login: Google-App-Passwort (sonst Eingabefeld)"},
+    },
+    "required": [],
+    "tier": 2,
+}
+
+_MASTER = "GOOGLE_KEEP_MASTER"
+_EMAIL = "GOOGLE_KEEP_EMAIL"
+_DEVICE = "GOOGLE_KEEP_ANDROID_ID"
+
+# Einmal aufgebaute Verbindung (Keep-Sync ist teuer, nicht bei jeder Aktion neu).
+_CLIENT = {"keep": None, "key": ""}
+
+
+class _NeedLogin(Exception):
+    """Kein Master-Token im Tresor - der Nutzer muss sich einmal anmelden."""
+
+
+# ---------------------------------------------------------------------------
+def _android_id() -> str:
+    stored = str(secrets_store.get(_DEVICE) or "").strip()
+    if stored:
+        return stored
+    value = uuid.uuid4().hex[:16]
+    secrets_store.set_value(_DEVICE, value)
+    return value
+
+
+def _my_email() -> str:
+    """Adresse aus dem vorhandenen Google-Login (ohne Nachfrage)."""
+    try:
+        from jarvis import google_oauth as oauth
+        token = oauth.access_token()
+        if not token:
+            return ""
+        req = urllib.request.Request(
+            "https://gmail.googleapis.com/gmail/v1/users/me/profile",
+            headers={"Authorization": "Bearer " + token})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+        return str(data.get("emailAddress") or "").strip()
+    except Exception:
+        return ""
+
+
+def _client():
+    """Angemeldeter Keep-Client (wirft _NeedLogin ohne Token)."""
+    import gkeepapi
+
+    master = str(secrets_store.get(_MASTER) or "").strip()
+    email = str(secrets_store.get(_EMAIL) or "").strip()
+    if not (master and email):
+        raise _NeedLogin()
+    key = email + "|" + master[-8:]
+    if _CLIENT["keep"] is not None and _CLIENT["key"] == key:
+        return _CLIENT["keep"]
+    keep = gkeepapi.Keep()
+    try:
+        keep.authenticate(email, master, device_id=_android_id())
+    except gkeepapi.exception.LoginException as exc:
+        raise _NeedLogin() from exc
+    _CLIENT.update({"keep": keep, "key": key})
+    return keep
+
+
+def _login_hint() -> str:
+    return (
+        "Fuer Google Keep fehlt noch die einmalige Anmeldung. Sag 'Keep "
+        "anmelden' (action='login') - ich oeffne dann ein Feld fuer ein "
+        "Google-App-Passwort (Konto -> Sicherheit -> App-Passwoerter). "
+        "Danach laeuft Keep ohne weitere Nachfrage."
+    )
+
+
+def _login(email: str = "", passwort: str = ""):
+    """Einmalige Anmeldung per Google-App-Passwort -> Master-Token."""
+    try:
+        import gpsoauth
+    except Exception as exc:
+        return False, ("Der Keep-Client fehlt in dieser Installation (%s). "
+                       "Bitte Jarvis neu bauen/installieren." % exc)
+
+    mail = (str(email or "").strip()
+            or str(secrets_store.get(_EMAIL) or "").strip()
+            or _my_email())
+    secret = (str(passwort or "").replace(" ", "").strip()
+              or str(secrets_store.get("GOOGLE_KEEP_PASSWORD") or "").replace(" ", "").strip())
+    if not mail:
+        return False, ("Ich kenne deine Google-Adresse nicht. Sag 'Keep "
+                       "anmelden mit adresse@example.com'.")
+    if not secret:
+        try:
+            secrets_store.request(
+                "GOOGLE_KEEP_PASSWORD",
+                label="Google-App-Passwort fuer Google Keep",
+                hint=("Google-Konto -> Sicherheit -> App-Passwoerter: dort "
+                      "ein Passwort fuer 'Jarvis' erzeugen und hier "
+                      "eintragen (16 Zeichen). Es wird nur fuer diese "
+                      "Anmeldung benutzt und danach sofort geloescht."),
+                url="https://myaccount.google.com/apppasswords",
+            )
+        except Exception:
+            pass
+        return False, ("Ich habe ein Eingabefeld fuer das Google-App-Passwort "
+                       "geoeffnet (Konto -> Sicherheit -> App-Passwoerter). "
+                       "Danach sag 'Keep anmelden', dann verbinde ich es.")
+    try:
+        resp = gpsoauth.perform_master_login(mail, secret, _android_id())
+    except Exception as exc:
+        return False, ("Die Google-Anmeldung ist fehlgeschlagen: %s" % exc)
+    master = str(resp.get("Token") or "")
+    if not master:
+        err = str(resp.get("Error") or "unbekannt")
+        return False, (
+            "Google hat die Anmeldung abgelehnt (%s). Das Passwort taugt nur "
+            "als App-Passwort (Konto -> Sicherheit -> App-Passwoerter, 2FA "
+            "muss dafuer aktiv sein)." % err)
+    secrets_store.set_value(_MASTER, master)
+    secrets_store.set_value(_EMAIL, mail)
+    try:
+        secrets_store.delete("GOOGLE_KEEP_PASSWORD")
+    except Exception:
+        pass
+    _CLIENT.update({"keep": None, "key": ""})
+    try:
+        keep = _client()
+        keep.sync()
+        count = len([n for n in keep.all() if not n.deleted])
+        return True, ("Google Keep ist verbunden (%s, %d Notiz(en)). Ich kann "
+                      "jetzt Notizen anlegen und lesen." % (mail, count))
+    except _NeedLogin:
+        return False, ("Der Token wurde gespeichert, aber Keep lehnt ihn ab. "
+                       "Bitte App-Passwort erneut eintragen.")
+    except Exception as exc:
+        return False, ("Angemeldet, aber der erste Abgleich schlug fehl: %s"
+                       % exc)
+
+
+# ---------------------------------------------------------------------------
+def _title(note) -> str:
+    try:
+        value = str(note.title or "").strip()
+    except Exception:
+        value = ""
+    return value or "(ohne Titel)"
+
+
+def _stamp(note) -> str:
+    try:
+        when = note.timestamps.updated
+        return when.astimezone().strftime("%d.%m.%Y %H:%M")
+    except Exception:
+        return ""
+
+
+def _find(keep, wanted: str):
+    """Notiz per ID oder Titel finden (Titel ohne Gross/Klein-Unterschied)."""
+    wanted = str(wanted or "").strip()
+    if not wanted:
+        return None
+    try:
+        node = keep.get(wanted)
+        if node is not None and not node.deleted:
+            return node
+    except Exception:
+        pass
+    needle = wanted.lower()
+    for note in keep.all():
+        if note.deleted:
+            continue
+        if _title(note).lower() == needle:
+            return note
+    for note in keep.all():
+        if not note.deleted and needle in _title(note).lower():
+            return note
+    return None
+
+
+def _create(keep, titel: str, inhalt: str):
+    title = str(titel or "").strip() or "Notiz"
+    text = str(inhalt or "").strip()
+    note = keep.createNote(title, text)
+    keep.sync()
+    return True, ("Notiz '%s' ist in Google Keep angelegt%s."
+                  % (title, (" (id %s)" % note.id) if note.id else ""))
+
+
+def _list(keep, limit: int):
+    notes = [n for n in keep.all() if not n.deleted and not n.archived]
+    notes.sort(key=lambda n: getattr(n.timestamps, "updated", None) or 0,
+               reverse=True)
+    if not notes:
+        return True, "In Google Keep liegen keine offenen Notizen."
+    rows = []
+    for note in notes[:max(1, min(50, int(limit or 10)))]:
+        stamp = _stamp(note)
+        rows.append("- %s%s" % (_title(note), (" (%s)" % stamp) if stamp else ""))
+    return True, ("Notizen (%d):\n" % len(rows)) + "\n".join(rows)
+
+
+def _search(keep, query: str):
+    needle = str(query or "").strip().lower()
+    if not needle:
+        return False, "Wonach soll ich in Keep suchen?"
+    hits = []
+    for note in keep.all():
+        if note.deleted:
+            continue
+        haystack = (_title(note) + " " + str(getattr(note, "text", "") or "")).lower()
+        if needle in haystack:
+            hits.append(note)
+    if not hits:
+        return True, "Keine Notiz enthaelt '%s'." % query
+    rows = ["- %s (id %s)" % (_title(n), n.id) for n in hits[:20]]
+    return True, ("Treffer (%d):\n" % len(rows)) + "\n".join(rows)
+
+
+def _archive(keep, titel: str):
+    note = _find(keep, titel)
+    if note is None:
+        return False, "Keine Notiz '%s' gefunden." % titel
+    note.archived = True
+    keep.sync()
+    return True, "Notiz '%s' ist abgehakt (archiviert)." % _title(note)
+
+
+def _delete(keep, titel: str):
+    note = _find(keep, titel)
+    if note is None:
+        return False, "Keine Notiz '%s' gefunden." % titel
+    title = _title(note)
+    note.delete()
+    keep.sync()
+    return True, "Notiz '%s' ist aus Google Keep geloescht." % title
+
+
+def _status():
+    master = str(secrets_store.get(_MASTER) or "").strip()
+    if not master:
+        return False, _login_hint()
+    try:
+        keep = _client()
+        keep.sync()
+        count = len([n for n in keep.all() if not n.deleted])
+        return True, ("Google Keep ist verbunden (%s, %d Notiz(en)). "
+                      "action='erstellen', 'liste', 'suchen'."
+                      % (secrets_store.get(_EMAIL), count))
+    except _NeedLogin:
+        return False, ("Die Keep-Anmeldung wird von Google abgelehnt. Sag "
+                       "'Keep anmelden' fuer einen neuen App-Passwort-Login.")
+    except Exception as exc:
+        return False, "Google Keep antwortet nicht: %s" % exc
+
+
+def run(action: str = "status", titel: str = "", inhalt: str = "",
+        query: str = "", limit: int = 10, email: str = "",
+        passwort: str = ""):
+    what = str(action or "status").strip().lower()
+    if what in ("login", "anmelden", "einloggen", "verbinden"):
+        return _login(email, passwort)
+    if what in ("status", "stand"):
+        return _status()
+    try:
+        keep = _client()
+    except _NeedLogin:
+        return False, _login_hint()
+    except Exception as exc:
+        return False, "Google Keep ist nicht erreichbar: %s" % exc
+    try:
+        if what in ("erstellen", "anlegen", "notiz", "neu", "schreiben", "eintragen"):
+            return _create(keep, titel, inhalt)
+        if what in ("liste", "list", "notizen", "alle"):
+            return _list(keep, limit)
+        if what in ("suchen", "search", "finden"):
+            return _search(keep, query or titel)
+        if what in ("abhaken", "erledigt", "archivieren"):
+            return _archive(keep, titel or query)
+        if what in ("loeschen", "löschen", "delete", "entfernen"):
+            return _delete(keep, titel or query)
+    except Exception as exc:
+        return False, "Keep-Aktion '%s' fehlgeschlagen: %s" % (what, exc)
+    return False, ("Unbekannte Aktion '%s'. Erlaubt: status, login, erstellen, "
+                   "liste, suchen, abhaken, loeschen." % what)

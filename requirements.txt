@@ -62,3 +62,7 @@ nvidia-cudnn-cu12>=9.0
 
 # Test-Entwicklung (Job 11: pytest als dauerhafte Entwicklungsabhaengigkeit)
 pytest>=8.0
+
+# Google Keep (inoffizieller Client; Keep hat fuer Privatkonten keine API)
+gkeepapi>=0.17
+gpsoauth>=1.0
