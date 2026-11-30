@@ -482,12 +482,14 @@ class VoiceController(QThread):
         GUI angewiesen, TTS sofort zu stoppen. Rueckgabe True bei Unterbrechung.
         """
         interrupted = False
-        levels = []
         loud_frames = 0
         pre_frames = deque(maxlen=40)   # ~3.2 s Vorgeschichte fuer Barge-In-Text
         score_peaks = deque(maxlen=16)  # ~1.3 s Score-Fenster
+        noise_frames = deque(maxlen=120)  # ~2.4 s Raum-Grundrauschen
         last_whisper_check = time.monotonic()
-        echo_max = 0.02          # laufendes Maximum = Jarvis' eigene Sprach-Lautstaerke
+        echo_max = 0.0           # laufendes Maximum = Wiedergabe-Lautstaerke
+        noise_floor = 0.001      # wird aus den Frames gelernt
+        base = 0.0025            # Sprach-Schwelle ueber dem Raum
         started = time.monotonic()
         if not bool(getattr(self._settings, "barge_in_enabled", True)):
             # Unterbrechen abgeschaltet: nur auf das Antwort-Ende warten.
@@ -535,8 +537,27 @@ class VoiceController(QThread):
                 # VORHERIGEN Pegel vergleichen, erst DANACH aktualisieren -
                 # sonst waere rms > echo_max*1.3 nach dem Update immer
                 # rms > rms*1.3 und der Energy-Trigger tot.
+                # Grundrauschen des Raums: die Schwellen MUESSEN relativ
+                # dazu sein. Ein leises Mikrofon liefert beim Sprechen nur
+                # ~0.01 - absolute Werte wie 0.045 wurden dort nie erreicht,
+                # deshalb brach "Stopp" nie ab.
+                noise_frames.append(rms)
+                if len(noise_frames) >= 12:
+                    ordered = sorted(noise_frames)
+                    noise_floor = ordered[len(ordered) // 4]
+                else:
+                    noise_floor = min(rms, 0.002)
+                base = max(noise_floor * 2.5, 0.0025)
                 prev_echo = echo_max
-                echo_max = max(rms, echo_max - 0.002)
+                echo_max = max(rms, echo_max - 0.003)
+                # Als Echo zaehlt nur, was deutlich ueber dem Raum liegt (TTS
+                # ueber Lautsprecher). Sonst frisst das Grundrauschen die
+                # Schwelle auf und niemand kann unterbrechen.
+                echo_level = echo_max if echo_max > noise_floor * 3.0 else 0.0
+                threshold = max(base, echo_level * 1.15)
+                prev_echo_level = (prev_echo if prev_echo > noise_floor * 3.0
+                                   else 0.0)
+                prev_threshold = max(base, prev_echo_level * 1.15)
                 score_peaks.append(score)
                 # Pegel an die Oberflaeche (Rand/Kern reagiert auf die Stimme).
                 # Nur der Anteil ueber dem eigenen Echo: sonst wuerde der Rand
@@ -546,11 +567,11 @@ class VoiceController(QThread):
                 # 1) Wake-Wort: Peak ueber ein Fenster statt Einzelwert -
                 #    uebersieht auch detektierte "Jarvis"-Rufe im Echo nicht.
                 peak_score = max(score_peaks) if score_peaks else 0.0
-                wake_trigger = peak_score >= wake_stop and rms > max(prev_echo * 0.75, 0.02)
+                wake_trigger = peak_score >= wake_stop and rms > threshold
 
-                # 2) Klassisch: deutlich lauter als das Echo (Kopfhoerer-
-                #    Nutzer, wo kein Echo-Mitklang existiert).
-                energy_trigger = rms > max(prev_echo * 1.18, 0.045)
+                # 2) Klassisch: Sprache ueber dem Raum-/Echo-Pegel. Absolute
+                #    Werte taugen nicht - der Pegel haengt am Mikrofon.
+                energy_trigger = rms > prev_threshold
 
                 elapsed = time.monotonic() - started
                 if elapsed > 0.6 and (energy_trigger or wake_trigger):
@@ -567,50 +588,47 @@ class VoiceController(QThread):
                     last_whisper_check = now_monotonic
                     if len(pre_frames) >= 12:   # mind. ~1 s Audio vorhanden
                         tail = np.concatenate(list(pre_frames)[-30:])
-                        tail_rms = _rms(tail)
                         # Fuer Sprache zaehlt der lauteste Anteil, nicht das
                         # RMS ueber das ganze Fenster: ein kurzes "Stopp" in
                         # 2 s Stille verschwindet im Mittel sonst.
                         tail_peak = _speech_peak(tail)
-                        # Nur transkribieren, wenn ueberhaupt Pegel da ist.
-                        # Auf reiner Stille halluziniert Whisper sonst einen
-                        # Stop-Befehl ("Stop.").
-                        if tail_peak >= BARGE_IN_WHISPER_MIN_RMS:
+                        # Nur Sprache ueber dem Raumrauschen transkribieren -
+                        # auf reiner Stille halluziniert Whisper sonst ein
+                        # "Stop." und schaltet die Antwort grundlos ab.
+                        if tail_peak >= max(base * 1.2, noise_floor * 3.0):
                             snippet = self._quick_transcribe(tail)
-                            # Ein einzelnes "Stopp" reicht, wenn es deutlich
-                            # ueber dem eigenen Echo liegt (echte Stimme).
-                            loud = tail_peak >= max(
-                                BARGE_IN_WHISPER_MIN_RMS * 1.5, prev_echo * 1.25)
-                            if (snippet
-                                    and barge_in_whisper_ok(tail_peak, echo_max)
-                                    and looks_like_spoken_stop(
-                                        snippet, allow_single=loud)):
-                                log.info("Barge-In: Stop-Befehl von Whisper "
-                                         "erkannt: %s", snippet[:60])
-                                interrupted = True
-                                break
-                            # Freie Zwischenrede: mindestens zwei Woerter und
-                            # nicht der gerade vorgelesene Text (sonst wuerde
-                            # Jarvis sich selbst stoppen). Der Textabgleich
-                            # uebernimmt hier die Echo-Erkennung. Waehrend
-                            # Jarvis noch DENKT, ist _spoken_text leer - dann
-                            # zaehlt der Abgleich mit der letzten Frage.
-                            words = normalize_for_wake(snippet).split()
-                            echo_like = (
-                                bool(self._spoken_text)
-                                and speech_overlap(snippet, self._spoken_text) >= 0.6
-                            ) or (
-                                bool(self._last_question_text)
-                                and speech_overlap(snippet, self._last_question_text) >= 0.6
-                            )
-                            min_words = 2 if self._spoken_text else 3
-                            if (snippet and not echo_like
-                                    and tail_rms >= BARGE_IN_SPEECH_MIN_RMS
-                                    and len(words) >= min_words):
-                                log.info("Barge-In: Zwischenrede erkannt: %s",
-                                         snippet[:70])
-                                interrupted = True
-                                break
+                            # Ab hier zaehlt der INHALT: ein "Stopp" (auch
+                            # als einzelnes Wort) bricht ab; alles andere nur,
+                            # wenn es klar Sprache ist und nicht Jarvis' eigener
+                            # vorgelesener Satz.
+                            strong = tail_peak >= max(base * 2.0,
+                                                      noise_floor * 4.0)
+                            echo_like = bool(
+                                snippet and self._spoken_text
+                                and speech_overlap(
+                                    snippet, self._spoken_text) >= 0.8)
+                            if snippet and not echo_like:
+                                if looks_like_spoken_stop(
+                                        snippet, allow_single=strong):
+                                    log.info(
+                                        "Barge-In: Stop-Befehl erkannt: %s "
+                                        "(peak %.3f, raum %.3f)",
+                                        snippet[:60], tail_peak, noise_floor)
+                                    interrupted = True
+                                    break
+                                words = normalize_for_wake(snippet).split()
+                                question_like = bool(
+                                    self._last_question_text
+                                    and speech_overlap(
+                                        snippet,
+                                        self._last_question_text) >= 0.6)
+                                if (strong and not question_like
+                                        and len(words) >= 2):
+                                    log.info(
+                                        "Barge-In: Zwischenrede erkannt: %s",
+                                        snippet[:70])
+                                    interrupted = True
+                                    break
 
                 # Direkt nach dem Start ist noch kein frisches Audio da:
                 # ein Treffer waere hier fast immer ein Rest der Frage.
@@ -715,7 +733,7 @@ class VoiceController(QThread):
             # interpretiert Jarvis sein eigenes Rauschen ("Verstöpft.").
             # Der Frame-Peak statt RMS: der Nachlauf enthaelt viel Stille.
             peak = _speech_peak(audio)
-            if peak < BARGE_IN_WHISPER_MIN_RMS:
+            if peak < 0.004:   # nur echte Stille/Quantisierungsrauschen
                 log.info("Barge-In: Nachlauf zu leise (peak %.3f) - verworfen",
                          peak)
                 return
