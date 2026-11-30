@@ -42,8 +42,12 @@ TOOL = {
                   "description": "Wie viele Notizen anzeigen (Standard 10)"},
         "email": {"type": "string",
                   "description": "action=login: Google-Adresse (sonst automatisch)"},
+        "oauth_token": {"type": "string",
+                        "description": ("action=login: Wert des Cookies oauth_token "
+                                        "von accounts.google.com/EmbeddedSetup")},
         "passwort": {"type": "string",
-                     "description": "action=login: Google-App-Passwort (sonst Eingabefeld)"},
+                     "description": ("action=login: App-Passwort (funktioniert bei "
+                                     "den meisten Konten nicht mehr)")},
     },
     "required": [],
     "tier": 2,
@@ -52,6 +56,8 @@ TOOL = {
 _MASTER = "GOOGLE_KEEP_MASTER"
 _EMAIL = "GOOGLE_KEEP_EMAIL"
 _DEVICE = "GOOGLE_KEEP_ANDROID_ID"
+_OAUTH = "GOOGLE_KEEP_OAUTH_TOKEN"
+_PASSWORD = "GOOGLE_KEEP_PASSWORD"
 
 # Einmal aufgebaute Verbindung (Keep-Sync ist teuer, nicht bei jeder Aktion neu).
 _CLIENT = {"keep": None, "key": ""}
@@ -111,14 +117,21 @@ def _client():
 def _login_hint() -> str:
     return (
         "Fuer Google Keep fehlt noch die einmalige Anmeldung. Sag 'Keep "
-        "anmelden' (action='login') - ich oeffne dann ein Feld fuer ein "
-        "Google-App-Passwort (Konto -> Sicherheit -> App-Passwoerter). "
-        "Danach laeuft Keep ohne weitere Nachfrage."
+        "anmelden' (action='login') - ich oeffne dann das Feld fuer den "
+        "Google-Anmelde-Cookie (accounts.google.com/EmbeddedSetup -> Cookie "
+        "oauth_token). Danach laeuft Keep ohne weitere Nachfrage."
     )
 
 
-def _login(email: str = "", passwort: str = ""):
-    """Einmalige Anmeldung per Google-App-Passwort -> Master-Token."""
+def _login(email: str = "", passwort: str = "", oauth_token: str = ""):
+    """Einmalige Anmeldung -> Master-Token (``aas_et/...``).
+
+    Google hat den Login mit App-Passwort fuer diesen Endpunkt abgeschaltet
+    (BadAuthentication, seit 2025). Der Weg, der noch funktioniert:
+    accounts.google.com/EmbeddedSetup oeffnen, anmelden, "Ich stimme zu",
+    dann den Cookie ``oauth_token`` (beginnt mit ``oauth2_4/``) kopieren -
+    und SOFORT einloesen, er ist nur einmal gueltig.
+    """
     try:
         import gpsoauth
     except Exception as exc:
@@ -128,44 +141,59 @@ def _login(email: str = "", passwort: str = ""):
     mail = (str(email or "").strip()
             or str(secrets_store.get(_EMAIL) or "").strip()
             or _my_email())
+    cookie = (str(oauth_token or "").strip()
+              or str(secrets_store.get(_OAUTH) or "").strip())
     secret = (str(passwort or "").replace(" ", "").strip()
-              or str(secrets_store.get("GOOGLE_KEEP_PASSWORD") or "").replace(" ", "").strip())
+              or str(secrets_store.get(_PASSWORD) or "").replace(" ", "").strip())
+    value = cookie or secret
     if not mail:
         return False, ("Ich kenne deine Google-Adresse nicht. Sag 'Keep "
                        "anmelden mit adresse@example.com'.")
-    if not secret:
+    if not value:
         try:
             secrets_store.request(
-                "GOOGLE_KEEP_PASSWORD",
-                label="Google-App-Passwort fuer Google Keep",
-                hint=("Google-Konto -> Sicherheit -> App-Passwoerter: dort "
-                      "ein Passwort fuer 'Jarvis' erzeugen und hier "
-                      "eintragen (16 Zeichen). Es wird nur fuer diese "
-                      "Anmeldung benutzt und danach sofort geloescht."),
-                url="https://myaccount.google.com/apppasswords",
+                _OAUTH,
+                label="Google-Anmelde-Cookie fuer Google Keep",
+                hint=("accounts.google.com/EmbeddedSetup in Chrome/Edge "
+                      "oeffnen, anmelden, 'Ich stimme zu' klicken (Seite "
+                      "laedt ewig - das ist normal). Dann F12 -> "
+                      "Application -> Cookies -> accounts.google.com -> "
+                      "Zeile 'oauth_token' -> Wert kopieren (beginnt mit "
+                      "oauth2_4/) und hier einfuegen. Nur einmal gueltig."),
+                url="https://accounts.google.com/EmbeddedSetup",
             )
         except Exception:
             pass
-        return False, ("Ich habe ein Eingabefeld fuer das Google-App-Passwort "
-                       "geoeffnet (Konto -> Sicherheit -> App-Passwoerter). "
-                       "Danach sag 'Keep anmelden', dann verbinde ich es.")
+        return False, (
+            "Ich habe ein Feld fuer den Google-Anmelde-Cookie geoeffnet. "
+            "Wichtig: Google nimmt fuer Keep keine App-Passwoerter mehr - "
+            "noetig ist der Cookie 'oauth_token' von "
+            "accounts.google.com/EmbeddedSetup (F12 -> Application -> "
+            "Cookies -> accounts.google.com). Der Wert ist nur einmal "
+            "gueltig, also direkt nach dem Kopieren einfuegen.")
     try:
-        resp = gpsoauth.perform_master_login(mail, secret, _android_id())
+        if value.startswith("oauth2"):
+            resp = gpsoauth.exchange_token(mail, value, _android_id())
+        else:
+            # Alter Weg (App-Passwort) - bei den meisten Konten abgeschaltet.
+            resp = gpsoauth.perform_master_login(mail, value, _android_id())
     except Exception as exc:
         return False, ("Die Google-Anmeldung ist fehlgeschlagen: %s" % exc)
     master = str(resp.get("Token") or "")
     if not master:
         err = str(resp.get("Error") or "unbekannt")
         return False, (
-            "Google hat die Anmeldung abgelehnt (%s). Das Passwort taugt nur "
-            "als App-Passwort (Konto -> Sicherheit -> App-Passwoerter, 2FA "
-            "muss dafuer aktiv sein)." % err)
+            "Google hat die Anmeldung abgelehnt (%s). App-Passwoerter nimmt "
+            "Google fuer Keep nicht mehr an. Nimm den Cookie 'oauth_token' "
+            "von accounts.google.com/EmbeddedSetup (beginnt mit oauth2_4/) "
+            "und fuege ihn direkt ein - er ist nur einmal gueltig." % err)
     secrets_store.set_value(_MASTER, master)
     secrets_store.set_value(_EMAIL, mail)
-    try:
-        secrets_store.delete("GOOGLE_KEEP_PASSWORD")
-    except Exception:
-        pass
+    for name in (_OAUTH, _PASSWORD):
+        try:
+            secrets_store.delete(name)
+        except Exception:
+            pass
     _CLIENT.update({"keep": None, "key": ""})
     try:
         keep = _client()
@@ -299,10 +327,10 @@ def _status():
 
 def run(action: str = "status", titel: str = "", inhalt: str = "",
         query: str = "", limit: int = 10, email: str = "",
-        passwort: str = ""):
+        passwort: str = "", oauth_token: str = ""):
     what = str(action or "status").strip().lower()
     if what in ("login", "anmelden", "einloggen", "verbinden"):
-        return _login(email, passwort)
+        return _login(email, passwort, oauth_token)
     if what in ("status", "stand"):
         return _status()
     try:
