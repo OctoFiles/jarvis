@@ -129,6 +129,14 @@ class TTSEngine(QObject):
         """Klangwaerme 0..100 (mehr = weicher, voller)."""
         self._warmth = max(0, min(int(warmth), 100))
 
+    def set_rate(self, rate: int) -> None:
+        """Sprechtempo in Woertern pro Minute (60 .. 400)."""
+        self._rate = max(60, min(int(rate), 400))
+
+    def set_volume(self, volume: float) -> None:
+        """Lautstaerke der Ausgabe (0.0 .. 1.0)."""
+        self._volume = max(0.0, min(float(volume), 1.0))
+
     def is_speaking(self) -> bool:
         return self._speaking.is_set()
 

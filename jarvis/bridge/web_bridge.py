@@ -257,6 +257,11 @@ class WebBridge:
         self._started = True
         self._remove_confirmation_provider()
         self.agent.add_confirmation_provider(self._confirmation_provider)
+        try:
+            from jarvis.tools import ask as ask_tools
+            ask_tools.add_provider(self._question_channel)
+        except Exception:
+            log.debug("Rueckfrage-Kanal konnte nicht eingetragen werden")
         self.agent.reply_ready.connect(self._on_reply_ready, Qt.DirectConnection)
         self.agent.error_occurred.connect(self._on_error)
         self.agent.tool_finished.connect(self._on_tool_finished)
@@ -890,6 +895,19 @@ class WebBridge:
     # ------------------------------------------------------------------
     # Bestaetigung (risky Aktionen) via Web-Ui
     # ------------------------------------------------------------------
+    def _question_channel(self, frage: str, optionen: str = "") -> None:
+        """Rueckfrage im Web-Log anzeigen - und vorlesen, wenn sie per
+        Sprache/GUI kam (headless gibt es kein Qt-Fenster, das sie zeigt)."""
+        self._emit("question", text=frage, options=optionen)
+        if getattr(self.agent, "_current_source", "gui") == "web":
+            return
+        try:
+            tts = getattr(self.window, "tts", None)
+            if tts is not None:
+                tts.speak(str(frage or ""))
+        except Exception:
+            log.debug("Rueckfrage konnte nicht vorgelesen werden")
+
     def _confirmation_provider(self, tool_name: str, message: str, args) -> Optional[bool]:
         if getattr(self.agent, "_current_source", "gui") != "web":
             return None  # GUI-Anfrage -> GUI-Dialog behalten
@@ -1522,6 +1540,8 @@ class WebBridge:
                 "engine": getattr(self.settings, "tts_engine", "edge"),
                 "pitch": getattr(self.settings, "tts_pitch", 0),
                 "warmth": getattr(self.settings, "tts_warmth", 0),
+                "rate": getattr(self.settings, "tts_rate", 185),
+                "volume": getattr(self.settings, "tts_volume", 0.9),
                 "edge_voice": getattr(self.settings, "tts_edge_voice", ""),
                 "piper_voice": getattr(self.settings, "piper_voice", ""),
                 "kokoro_voice": getattr(self.settings, "kokoro_voice", ""),
@@ -1575,6 +1595,22 @@ class WebBridge:
                     self.settings.tts_warmth = warmth
                     if tts is not None and hasattr(tts, "set_warmth"):
                         tts.set_warmth(warmth)
+                if data.get("rate") is not None:
+                    try:
+                        rate = max(120, min(260, int(data.get("rate"))))
+                    except (TypeError, ValueError):
+                        rate = int(getattr(self.settings, "tts_rate", 185) or 185)
+                    self.settings.tts_rate = rate
+                    if tts is not None and hasattr(tts, "set_rate"):
+                        tts.set_rate(rate)
+                if data.get("volume") is not None:
+                    try:
+                        volume = max(0.1, min(1.0, float(data.get("volume"))))
+                    except (TypeError, ValueError):
+                        volume = float(getattr(self.settings, "tts_volume", 0.9) or 0.9)
+                    self.settings.tts_volume = volume
+                    if tts is not None and hasattr(tts, "set_volume"):
+                        tts.set_volume(volume)
                 self.settings.save()
             except Exception as exc:
                 log.warning("TTS-Stimme konnte nicht gespeichert werden: %s", exc)

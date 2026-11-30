@@ -38,6 +38,8 @@ TOOL = {
                    "description": "Text der Notiz (action=erstellen)"},
         "query": {"type": "string",
                   "description": "Suchbegriff (action=suchen)"},
+        "suche": {"type": "string",
+                  "description": "Alias fuer query (action=suchen/suche)"},
         "limit": {"type": "integer",
                   "description": "Wie viele Notizen anzeigen (Standard 10)"},
         "email": {"type": "string",
@@ -327,8 +329,10 @@ def _status():
 
 def run(action: str = "status", titel: str = "", inhalt: str = "",
         query: str = "", limit: int = 10, email: str = "",
-        passwort: str = "", oauth_token: str = ""):
+        passwort: str = "", oauth_token: str = "", suche: str = ""):
     what = str(action or "status").strip().lower()
+    if not str(query or "").strip():
+        query = str(suche or "").strip()
     if what in ("login", "anmelden", "einloggen", "verbinden"):
         return _login(email, passwort, oauth_token)
     if what in ("status", "stand"):

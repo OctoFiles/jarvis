@@ -907,6 +907,10 @@ class MainWindow(QMainWindow):
         self.agent.tool_started.connect(lambda name, args: None)
         self.agent.tool_finished.connect(self._on_tool_finished)
         self.agent.confirmation_needed.connect(self._on_confirmation_needed)
+        try:
+            self.agent.question_needed.connect(self._on_question_needed)
+        except Exception:
+            log.debug("Rueckfrage-Signal nicht verbunden")
         self.agent.error_occurred.connect(self._on_agent_error)
         self.agent.status_message.connect(self._set_status)
 
@@ -1776,6 +1780,19 @@ class MainWindow(QMainWindow):
         approved = box.clickedButton() is yes
         log.info("Bestaetigung '%s': %s", title, approved)
         self.agent.set_confirmation(approved)
+
+    def _on_question_needed(self, frage: str, optionen: str = "") -> None:
+        """Jarvis wartet mitten in der Aufgabe auf eine Antwort (ask_user)."""
+        text = str(frage or "")
+        if optionen:
+            text = f"{text} (Moeglich: {optionen})"
+        log.info("Rueckfrage: %s", text)
+        self.chat.add_system_message(f"Jarvis fragt: {text}")
+        self._set_status("Warte auf deine Antwort ...")
+        try:
+            self.tts.speak(text)
+        except Exception:
+            log.debug("Rueckfrage konnte nicht vorgelesen werden")
 
     def _on_agent_error(self, message: str) -> None:
         self.chat.add_system_message(message, error=True)

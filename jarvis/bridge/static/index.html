@@ -175,6 +175,14 @@
       <select id="vEdge"></select>
       <label id="vPiperLabel">Piper-Stimme (lokal)</label>
       <select id="vPiper"></select>
+      <label>Tonhöhe <span id="vPitchVal">0</span></label>
+      <input type="range" id="vPitch" min="-6" max="6" step="1" value="0">
+      <label>Tempo <span id="vRateVal">185</span></label>
+      <input type="range" id="vRate" min="120" max="260" step="5" value="185">
+      <label>Wärme <span id="vWarmthVal">50</span></label>
+      <input type="range" id="vWarmth" min="0" max="100" step="5" value="50">
+      <label>Lautstärke <span id="vVolumeVal">90</span> %</label>
+      <input type="range" id="vVolume" min="10" max="100" step="5" value="90">
       <div class="confirm-btns">
         <button id="vTest">Vorspielen</button>
         <button id="vClose">Schliessen</button>

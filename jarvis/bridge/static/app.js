@@ -230,6 +230,10 @@ function handleEvent(ev) {
   switch (ev.type) {
     case "user": startThinking(); addBubble("user", ev.text, ev.photo); break;
     case "thought": showThought(ev.text); break;
+    case "question":
+      finishThinking();
+      addBubble("jarvis", "\u2753 " + ev.text + (ev.options ? " (" + ev.options + ")" : ""));
+      break;
     case "reply": finishThinking(); addBubble("jarvis", ev.text); break;
     case "error": finishThinking(); addBubble("tool", "Fehler: " + ev.text); break;
     case "tool":
@@ -1443,10 +1447,27 @@ async function fetchVoices() {
       if (vv === v.piper_voice) o.selected = true;
       p.appendChild(o);
     });
+    $("vPitch").value = Number(v.pitch || 0);
+    $("vRate").value = Number(v.rate || 185);
+    $("vWarmth").value = Number(v.warmth || 0);
+    $("vVolume").value = Math.round(Number(v.volume != null ? v.volume : 0.9) * 100);
+    updateVSliders();
     updateVMode();
+    if ((v.engine || "") === "piper" && !vPiperVoices.length) {
+      $("vInfo").textContent =
+        "Piper ist nicht installiert - es spricht die Windows-Stimme. " +
+        "Nimm Edge TTS fuer die natuerliche Stimme.";
+    }
   } catch (e) {
     $("vInfo").textContent = e.message;
   }
+}
+
+function updateVSliders() {
+  $("vPitchVal").textContent = $("vPitch").value;
+  $("vRateVal").textContent = $("vRate").value;
+  $("vWarmthVal").textContent = $("vWarmth").value;
+  $("vVolumeVal").textContent = $("vVolume").value;
 }
 function updateVMode() {
   const eng = $("vEngine").value;
@@ -1469,6 +1490,10 @@ async function saveV() {
   const pSel = $("vPiper").selectedOptions;
   if (eSel.length) body.edge_voice = eSel[0].value;
   if (pSel.length) body.piper_voice = pSel[0].value;
+  body.pitch = Number($("vPitch").value);
+  body.rate = Number($("vRate").value);
+  body.warmth = Number($("vWarmth").value);
+  body.volume = Number($("vVolume").value) / 100;
   try {
     await api("/api/tts/voice", {
       method: "POST",
@@ -1489,6 +1514,15 @@ $("vClose").addEventListener("click", () => $("voicePanel").classList.add("hidde
 $("vEngine").addEventListener("change", () => { updateVMode(); saveV(); });
 $("vEdge").addEventListener("change", saveV);
 $("vPiper").addEventListener("change", saveV);
+let vSaveTimer = null;
+function saveVSoon() {
+  updateVSliders();
+  clearTimeout(vSaveTimer);
+  vSaveTimer = setTimeout(saveV, 350);
+}
+["vPitch", "vRate", "vWarmth", "vVolume"].forEach((id) => {
+  $(id).addEventListener("input", saveVSoon);
+});
 $("vTest").addEventListener("click", async () => {
   await saveV();
   $("vInfo").textContent = "";

@@ -45,6 +45,7 @@ from jarvis.ai.tool_parser import (
     extract_tool_calls,
     looks_like_tool_call,
 )
+from jarvis.tools import ask
 from jarvis.tools.registry import ToolRegistry
 from jarvis.utils.logger import log
 
@@ -277,6 +278,7 @@ class Agent(QObject):
     error_occurred = Signal(str)
     status_message = Signal(str)
     task_progress_changed = Signal(int, str)  # Prozent, Schritt-Text (Bau-Modus)
+    question_needed = Signal(str, str)  # Rueckfrage, optionale Antwortmoeglichkeiten
 
     def __init__(self, client: LMStudioClient, registry: ToolRegistry, settings, parent=None) -> None:
         super().__init__(parent)
@@ -327,6 +329,9 @@ class Agent(QObject):
         # None zurueck, faellt es auf den GUI-Dialog zurueck. Mehrere Bridges
         # (Web, Telegram) koennen sich hier eintragen.
         self.confirmation_provider = None  # callable | list[callable]
+        # Rueckfragen mitten in der Aufgabe (ask_user): der Broker zeigt die
+        # Frage ueber die eingetragenen Kanaele und wartet auf die Antwort.
+        ask.add_provider(self._show_question)
         # Verbindung zum Modell-Dienst schon beim Start aufwaermen (DNS/TCP/
         # TLS). Der erste gesprochene Befehl wartet dann nicht auf den
         # Verbindungsaufbau. Fehler sind unkritisch und laufen im Daemon-Thread.
@@ -336,6 +341,10 @@ class Agent(QObject):
                 warmer()
             except Exception:
                 log.debug("LLM-Warmup konnte nicht gestartet werden")
+
+    def _show_question(self, frage: str, optionen: str = "") -> None:
+        """Kanal fuer ask_user: Frage im GUI anzeigen (Chat + Sprache)."""
+        self.question_needed.emit(frage, optionen)
 
     def add_confirmation_provider(self, fn) -> None:
         """Fuegt einen Bestaetigungs-Provider hinzu (mehrere Bridges moeglich)."""
@@ -439,6 +448,11 @@ class Agent(QObject):
             pass
 
     def submit(self, user_text: str, source: str = "gui") -> None:
+        # Offene Rueckfrage (ask_user): der Nutzer antwortet mitten in der
+        # laufenden Aufgabe - die Antwort geht an den wartenden Durchlauf,
+        # nicht in die Warteschlange.
+        if ask.is_open() and ask.answer(user_text):
+            return
         # Atomar: Busy-Flag UND Pending-Queue unter demselben Schloss -
         # sonst koennen zwei Aufrufe gleichzeitig "frei" sehen und beide
         # einen Worker-Thread starten (History-Korruption).

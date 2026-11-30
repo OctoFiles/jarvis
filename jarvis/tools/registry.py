@@ -11,6 +11,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from jarvis.ocr.reader import OCRReader
 from jarvis.tools import app_control, app_control_extra, file_tools, image_tools, input_control, latest_item, media, memory_store, presets, process_tools, screen_tools, self_diagnosis, settings_tools, system_tools, ui_automation, web_actions, web_info
 from jarvis.tools import threed_viewer, context_pipeline, system_guardian, research
+from jarvis.tools import ask as ask_tools
 from jarvis.tools.safety import is_dangerous_path, is_script_file
 from jarvis.utils.logger import log
 
@@ -39,6 +40,9 @@ CORE_TOOL_NAMES = frozenset({
     # Alles andere kommt ueber Stichworte/Aliase dazu. Zehn Kern-Tools kosteten
     # bei JEDER Aktion mehrere Tausend Zeichen Prompt - und damit Zeit.
     "open_app", "open_url", "play_music", "window_control",
+    # Rueckfragen muessen immer verfuegbar sein - auch wenn die Anfrage
+    # kein Stichwort enthaelt ("frag mich kurz was").
+    "ask_user",
 })
 
 # Alles, was nicht im Kern steht, wird nur mitgeschickt, wenn Anfrage oder
@@ -230,7 +234,17 @@ _ACTION_HINTS = (
     "drive", "hochladen", "hochlad", "herunterladen", "runterlad", "freigabe",
     "keep", "notiz", "notizen", "merkzettel", "einkaufsliste",
     "automatisier", "integration", "webhook", "benachrichtig",
+    "frag ", "frage", "nachfrag", "rueckfrag", "rückfrag", "nachhaken",
 )
+
+
+def _ask_user(frage: str, optionen: str = ""):
+    """ask_user-Werkzeug: blockiert bis zur Antwort (Tool-Vertrag: ok, text)."""
+    antwort = ask_tools.ask(frage, optionen)
+    if not antwort:
+        return False, ("Der Nutzer hat nicht geantwortet. Frage noch einmal "
+                       "oder mache mit einer sinnvollen Annahme weiter.")
+    return True, "Antwort des Nutzers: " + antwort
 
 
 def _needs_tools_hint(query: str) -> bool:
@@ -450,7 +464,7 @@ TOOL_TIERS: Dict[str, int] = {
     "look_at_screen": TIER_READ, "get_latest_item": TIER_READ,
     "list_search_locations": TIER_READ, "memory_search": TIER_READ,
     "recall": TIER_READ, "read_clipboard": TIER_READ,
-    "self_check": TIER_READ,
+    "self_check": TIER_READ, "ask_user": TIER_READ,
     "get_active_window": TIER_READ, "list_files": TIER_READ,
     "search_files": TIER_READ, "read_file": TIER_READ,
     "find_duplicates": TIER_READ,
@@ -1003,6 +1017,25 @@ class ToolRegistry:
             },
             required=["preference"],
             func=lambda preference: settings_tools.set_voice(self.settings, preference),
+        ))
+        self._add(Tool(
+            name="ask_user",
+            description=(
+                "Stellt dem Nutzer EINE Rueckfrage und WARTET auf die Antwort, "
+                "statt die Aufgabe abzubrechen. Nutze das mitten in einer "
+                "mehrstufigen Aufgabe, wenn eine Angabe fehlt (Titel, Ordner, "
+                "Datum, Auswahl) und du danach weitermachen kannst. Das Ergebnis "
+                "ist die Antwort des Nutzers - arbeite damit direkt weiter."
+            ),
+            parameters={
+                "frage": {"type": "string",
+                          "description": "Die Frage, kurz und konkret"},
+                "optionen": {"type": "string",
+                             "description": ("Optional: moegliche Antworten, mit "
+                                             "Komma getrennt")},
+            },
+            required=["frage"],
+            func=lambda frage, optionen="": _ask_user(frage, optionen),
         ))
         self._add(Tool(
             name="get_latest_item",
