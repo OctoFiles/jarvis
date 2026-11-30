@@ -1871,6 +1871,7 @@ class MainWindow(QMainWindow):
         # 1. Alles zurueckstellen, was noch auf Ausfuehrung wartet.
         self.agent.request_cancel()   # verwirft auch die Pending-Queue
         self.tts.stop()               # leert die Audio-Warteschlange
+        self._stop_web_audio()        # stoppt auch die Wiedergabe im Web
 
         # 2. Mikrofon-Blockade loesen: sonst denkt der VoiceController,
         #    es werde noch ausgegeben, und verdrängt neue Eingaben.
@@ -2793,12 +2794,27 @@ class MainWindow(QMainWindow):
         self.voice.output_playing = False
         self.voice.suppress_input = False
 
+    def _stop_web_audio(self) -> None:
+        """Bricht auch die Sprachausgabe der Weboberflaeche ab.
+
+        Die Tauri-/Handy-Oberflaeche spielt Antworten selbst ab; ein
+        lokales tts.stop() erreicht die dort laufende Wiedergabe nicht.
+        """
+        bridge = getattr(self, "webbridge", None)
+        if bridge is None:
+            return
+        try:
+            bridge.stop_audio()
+        except Exception:
+            log.debug("Web-Audio-Stopp fehlgeschlagen", exc_info=True)
+
     def _on_barge_in(self) -> None:
         """Benutzer hat waehrend der Ausgabe gesprochen: sofort stoppen."""
         log.info("Barge-In: Audioausgabe gestoppt, Resttext verworfen")
         self._answer_pending = False
         self.agent.request_cancel()
         self.tts.stop()
+        self._stop_web_audio()
         self.voice.answer_done_event.set()
         # Merken: folgender Transkript-Text ("stop") gehoert zu dieser
         # Unterbrechung und soll auch nach dem Stoppen noch erkannt werden.

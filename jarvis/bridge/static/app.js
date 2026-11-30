@@ -243,6 +243,10 @@ function handleEvent(ev) {
     case "audio":
       if (ev.url) playJarvisAudio(ev.url);
       break;
+    case "audio_stop":
+      // Barge-In/Stopp: laufende Sprachausgabe sofort abbrechen.
+      stopJarvisAudio();
+      break;
     case "system":
       if (ev.text) addBubble("sys", ev.text);
       break;
@@ -356,6 +360,15 @@ function playJarvisAudio(url) {
   } catch (_) {
     showAudioHint();
   }
+}
+
+function stopJarvisAudio() {
+  pendingAudioUrl = null;
+  try {
+    jarvisAudio.pause();
+    jarvisAudio.currentTime = 0;
+  } catch (_) { /* egal */ }
+  document.body.classList.remove("speaking");
 }
 
 function unlockJarvisAudio() {

@@ -40,7 +40,12 @@ CALIBRATION_BLOCKS = 15  # ~0.75 s
 BARGE_IN_WHISPER_MIN_RMS = 0.012
 BARGE_IN_WHISPER_ECHO_FACTOR = 1.10
 # Wie oft waehrend der Ausgabe geprueft wird, ob der Benutzer spricht.
-BARGE_IN_WHISPER_INTERVAL = 1.0
+BARGE_IN_WHISPER_INTERVAL = 0.7
+# Einzelne Woerter, die schon allein als Abbruch gelten ("Stopp!").
+SINGLE_STOP_WORDS = frozenset({
+    "stopp", "stop", "halt", "ruhe", "schweig", "abbrechen", "abbruch",
+    "stille", "genug", "aufhoeren", "aufhoren", "aus",
+})
 # Fuer FREIE Sprache (nicht nur "stop") reicht ein klarer Sprachpegel. Ein
 # Vergleich gegen das eigene Echo bringt hier nichts: das Echo-Maximum passt
 # sich sofort an, sodass laengeres Dazwischenreden nie "lauter" waere. Ob es
@@ -203,15 +208,21 @@ def barge_in_whisper_ok(level: float, echo_max: float) -> bool:
                                float(echo_max) * BARGE_IN_WHISPER_ECHO_FACTOR)
 
 
-def looks_like_spoken_stop(text: str) -> bool:
+def looks_like_spoken_stop(text: str, allow_single: bool = False) -> bool:
     """Stop-Befehl mit mindestens zwei Woertern.
 
     Ein einzelnes Wort ist bei Whisper auf kurzen Ausschnitten fast immer
     eine Halluzination ("Stop.", "Verst\u00f6pft.") - ein echter Befehl ist
     "Jarvis, stopp" oder lauter und kommt ueber den Pegel-Trigger.
+    Deshalb gilt ein Einzelwort nur, wenn der Aufrufer es ausdruecklich
+    erlaubt (allow_single) - also wenn der Pegel klar ueber dem eigenen Echo
+    liegt und damit eine echte Stimme ist.
     """
-    return (len(normalize_for_wake(text or "").split()) >= 2
-            and looks_like_stop_command(text))
+    words = normalize_for_wake(text or "").split()
+    if len(words) >= 2 and looks_like_stop_command(text):
+        return True
+    return bool(allow_single and len(words) == 1
+                and words[0] in SINGLE_STOP_WORDS)
 
 
 def speech_overlap(heard: str, spoken: str) -> float:
@@ -557,13 +568,23 @@ class VoiceController(QThread):
                     if len(pre_frames) >= 12:   # mind. ~1 s Audio vorhanden
                         tail = np.concatenate(list(pre_frames)[-30:])
                         tail_rms = _rms(tail)
+                        # Fuer Sprache zaehlt der lauteste Anteil, nicht das
+                        # RMS ueber das ganze Fenster: ein kurzes "Stopp" in
+                        # 2 s Stille verschwindet im Mittel sonst.
+                        tail_peak = _speech_peak(tail)
                         # Nur transkribieren, wenn ueberhaupt Pegel da ist.
                         # Auf reiner Stille halluziniert Whisper sonst einen
                         # Stop-Befehl ("Stop.").
-                        if tail_rms >= BARGE_IN_WHISPER_MIN_RMS:
+                        if tail_peak >= BARGE_IN_WHISPER_MIN_RMS:
                             snippet = self._quick_transcribe(tail)
-                            if (snippet and looks_like_spoken_stop(snippet)
-                                    and barge_in_whisper_ok(tail_rms, echo_max)):
+                            # Ein einzelnes "Stopp" reicht, wenn es deutlich
+                            # ueber dem eigenen Echo liegt (echte Stimme).
+                            loud = tail_peak >= max(
+                                BARGE_IN_WHISPER_MIN_RMS * 1.5, prev_echo * 1.25)
+                            if (snippet
+                                    and barge_in_whisper_ok(tail_peak, echo_max)
+                                    and looks_like_spoken_stop(
+                                        snippet, allow_single=loud)):
                                 log.info("Barge-In: Stop-Befehl von Whisper "
                                          "erkannt: %s", snippet[:60])
                                 interrupted = True

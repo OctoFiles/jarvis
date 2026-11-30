@@ -1840,6 +1840,19 @@ class WebBridge:
             name="jarvis-web-tts",
         ).start()
 
+    def stop_audio(self) -> None:
+        """Stoppt die Sprachausgabe im Browser sofort (Barge-In/Stopp).
+
+        Die Web-Oberflaeche spielt Antworten selbst ab; ohne dieses Signal
+        laeuft dort ein bereits gestartetes Audio bis zum Ende weiter, auch
+        wenn das lokale TTS schon gestoppt ist.
+        """
+        try:
+            self._emit("audio_stop")
+        except Exception:
+            log.debug("Audio-Stopp an die Weboberflaeche fehlgeschlagen",
+                      exc_info=True)
+
     def _speak_blocking(self, text: str) -> None:
         if not self._web_tts_enabled:
             return
