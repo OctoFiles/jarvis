@@ -6,6 +6,8 @@ import sys
 import threading
 from typing import Callable, Optional
 
+# Windows-Registry-Schluessel (nur dort genutzt; Linux nutzt
+# ~/.config/autostart/jarvis.desktop ueber jarvis.utils.platform_compat).
 AUTOSTART_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 AUTOSTART_NAME = "JarvisAssistant"
 
@@ -56,42 +58,12 @@ def project_root() -> str:
 
 
 def set_autostart(enabled: bool) -> bool:
-    try:
-        import winreg
-    except ImportError:
-        return False
-    try:
-        with winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER, AUTOSTART_RUN_KEY, 0, winreg.KEY_SET_VALUE
-        ) as key:
-            if enabled:
-                # Standard-Oberflaeche ist die Tauri-App. Wenn sie gebaut
-                # vorliegt, soll der Autostart sie starten; sonst wie bisher
-                # die Python-Oberflaeche.
-                tauri = os.path.join(
-                    project_root(), "desktop", "src-tauri", "target",
-                    "release", "jarvis-desktop.exe",
-                )
-                if os.path.isfile(tauri):
-                    winreg.SetValueEx(key, AUTOSTART_NAME, 0, winreg.REG_SZ,
-                                      f'"{tauri}"')
-                    return True
-                exe = sys.executable
-                if not getattr(sys, "frozen", False):
-                    if os.path.basename(exe).lower() == "python.exe":
-                        pythonw = os.path.join(os.path.dirname(exe), "pythonw.exe")
-                        if os.path.exists(pythonw):
-                            exe = pythonw
-                    main_py = os.path.join(project_root(), "main.py")
-                    command = f'"{exe}" "{main_py}"'
-                else:
-                    command = f'"{exe}"'
-                winreg.SetValueEx(key, AUTOSTART_NAME, 0, winreg.REG_SZ, command)
-            else:
-                try:
-                    winreg.DeleteValue(key, AUTOSTART_NAME)
-                except FileNotFoundError:
-                    pass
-        return True
-    except OSError:
-        return False
+    """Aktiviert/deaktiviert den Autostart.
+
+    Windows: Registry-Wert unter ``...\\CurrentVersion\\Run``.
+    Linux: ``~/.config/autostart/jarvis.desktop`` (KDE, GNOME, Xfce ...).
+    Die Plattform-Unterscheidung steckt in ``jarvis.utils.platform_compat``.
+    """
+    from jarvis.utils import platform_compat
+
+    return platform_compat.set_autostart(bool(enabled))

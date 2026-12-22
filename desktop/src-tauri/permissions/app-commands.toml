@@ -1,0 +1,51 @@
+# Bestehende eigene Tauri-Befehle (Startfenster, Status-Widget). Sobald die
+# App eigene Permissions definiert, prueft Tauri die ACL fuer alle eigenen
+# Befehle - ohne diese Eintraege wuerde das Startfenster nicht mehr navigieren.
+
+[[permission]]
+identifier = "allow-backend-status"
+description = "Erlaubt die Abfrage der Backend-Adresse fuer das Startfenster"
+commands.allow = ["backend_status"]
+
+[[permission]]
+identifier = "allow-backend-diag"
+description = "Erlaubt die Statuszeile des Startfensters"
+commands.allow = ["backend_diag"]
+
+[[permission]]
+identifier = "allow-tray-widget-state"
+description = "Erlaubt den Zustand des Status-Widgets"
+commands.allow = ["tray_widget_state"]
+
+[[permission]]
+identifier = "allow-tray-widget-action"
+description = "Erlaubt Aktionen des Status-Widgets"
+commands.allow = ["tray_widget_action"]
+
+[[permission]]
+identifier = "allow-open-main-from-widget"
+description = "Erlaubt das Oeffnen des Hauptfensters aus dem Widget"
+commands.allow = ["open_main_from_widget"]
+
+[[permission]]
+identifier = "allow-hide-tray-widget"
+description = "Erlaubt das Ausblenden des Widgets"
+commands.allow = ["hide_tray_widget"]
+
+[[permission]]
+identifier = "allow-move-tray-widget"
+description = "Erlaubt das Verschieben des Widgets"
+commands.allow = ["move_tray_widget"]
+
+[[set]]
+identifier = "app-commands"
+description = "Alle bestehenden App-Befehle (Startfenster, Widget)"
+permissions = [
+  "allow-backend-status",
+  "allow-backend-diag",
+  "allow-tray-widget-state",
+  "allow-tray-widget-action",
+  "allow-open-main-from-widget",
+  "allow-hide-tray-widget",
+  "allow-move-tray-widget",
+]

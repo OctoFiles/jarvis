@@ -22,7 +22,7 @@ from __future__ import annotations
 import re
 import threading
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 
@@ -54,6 +54,42 @@ class DynamicBarController(QObject):
         "set_app_volume", "set_active_window_volume", "mute_app",
     })
     _APP_TOOLS = frozenset({"open_app"})
+    _APP_LAUNCH_ACTIONS = frozenset({"open", "start"})
+    _MEDIA_CONTROL_ACTIONS = frozenset({
+        "play_pause", "play", "pause", "stop", "next", "previous",
+        "forward", "back", "volume_up", "volume_down", "mute",
+    })
+    _MEDIA_VOLUME_ACTIONS = frozenset({"volume_up", "volume_down", "mute"})
+    _MEDIA_GROUP_ACTIONS = _MEDIA_CONTROL_ACTIONS | frozenset({
+        "play_music", "play_local", "pause_local", "resume_local",
+        "stop_local", "next_local", "seek",
+    })
+    _WINDOW_SUCCESS_ACTIONS = frozenset({
+        "focus", "maximize", "minimize", "restore", "close",
+        "move_to_monitor", "move_resize", "move_windows_to_monitor",
+        "always_on_top", "fullscreen", "switch_window", "show_desktop",
+    })
+    # Gruppen-Action -> Verhalten/Titel des alten Einzel-Tools.
+    _GROUP_ACTION_EQUIV = {
+        ("app", "open_url"): "open_url",
+        ("app", "open_path"): "open_path",
+        ("files", "copy"): "copy_file",
+        ("files", "rename"): "rename_file",
+        ("files", "recycle"): "move_to_recycle_bin",
+        ("files", "zip"): "zip_files",
+        ("files", "unzip"): "unzip_file",
+        ("files", "create_folder"): "create_folder",
+        ("files", "write"): "write_file",
+        ("files", "append"): "append_file",
+        ("memory", "take_note"): "take_note",
+        ("system", "power"): "power_action",
+        ("system", "lock"): "lock_computer",
+        ("system", "wallpaper"): "set_wallpaper",
+        ("system", "theme"): "set_theme",
+        ("screen", "screenshot"): "screenshot",
+        ("screen", "set_brightness"): "set_brightness",
+        ("screen", "adjust_brightness"): "adjust_brightness",
+    }
     _ACTION_TOOLS = frozenset({
         "open_url", "open_path", "play_music", "screenshot", "type_text",
         "press_key", "click", "move_mouse", "scroll", "window_control",
@@ -110,7 +146,9 @@ class DynamicBarController(QObject):
         self._music_meta: Dict[str, Any] = {}
         self._music_playing = False
 
-        self._last_args: Dict[str, Dict[str, Any]] = {}
+        # FIFO je Werkzeugname: parallele Gruppenaufrufe (z.B. zweimal
+        # "files" mit verschiedenen Aktionen) behalten ihre Argumente.
+        self._last_args: Dict[str, List[Dict[str, Any]]] = {}
         self._volume_seq = 0
         self._last_position_ts = 0.0
         self._user_text = ""
@@ -283,13 +321,39 @@ class DynamicBarController(QObject):
     # ------------------------------------------------------------------
     # Werkzeuge
     # ------------------------------------------------------------------
+    @staticmethod
+    def _action_of(args: Dict[str, Any]) -> str:
+        return str((args or {}).get("action") or "").strip().lower()
+
+    @classmethod
+    def _is_app_launch(cls, name: str, args: Dict[str, Any]) -> bool:
+        name = str(name or "")
+        return name in cls._APP_TOOLS or (
+            name == "app" and cls._action_of(args) in cls._APP_LAUNCH_ACTIONS)
+
+    @classmethod
+    def _is_system_volume_change(cls, name: str, args: Dict[str, Any]) -> bool:
+        name = str(name or "")
+        if name in cls._SYSTEM_VOLUME_TOOLS:
+            return True
+        return name == "volume" and cls._action_of(args) in ("set_volume", "mute")
+
+    @classmethod
+    def _action_equiv(cls, name: str, args: Dict[str, Any]) -> str:
+        """Altes Einzel-Tool fuer Gruppen-Actions (sonst der Name selbst)."""
+        name = str(name or "")
+        action = cls._action_of(args)
+        if name == "window":
+            return "window_control" if action in cls._WINDOW_SUCCESS_ACTIONS else name
+        return cls._GROUP_ACTION_EQUIV.get((name, action), name)
+
     @Slot(str, dict)
     def on_tool_started(self, name: str, arguments: dict) -> None:
         if not self._enabled:
             return
         args = dict(arguments or {})
-        self._last_args[str(name)] = args
-        if name in self._APP_TOOLS:
+        self._last_args.setdefault(str(name), []).append(args)
+        if self._is_app_launch(str(name), args):
             app = self._app_name(args)
             self.flash(BarView(
                 BarState.APP_LAUNCH, title=app or "Anwendung",
@@ -302,10 +366,14 @@ class DynamicBarController(QObject):
         if not self._enabled:
             return
         name = str(name or "")
-        args = self._last_args.pop(name, {})
+        pending_args = self._last_args.get(name)
+        args = pending_args.pop(0) if pending_args else {}
+        if pending_args is not None and not pending_args:
+            self._last_args.pop(name, None)
         text = _clip(detail)
+        action = self._action_of(args)
 
-        if name in self._APP_TOOLS:
+        if self._is_app_launch(name, args):
             app = self._app_name(args) or "Anwendung"
             if ok:
                 self.flash(BarView(
@@ -321,7 +389,7 @@ class DynamicBarController(QObject):
                 ))
             return
 
-        if name in self._SYSTEM_VOLUME_TOOLS:
+        if self._is_system_volume_change(name, args):
             if ok:
                 self._request_system_volume()
             else:
@@ -332,9 +400,9 @@ class DynamicBarController(QObject):
                 ))
             return
 
-        if name == "media_control":
-            action = str(args.get("action") or "").lower()
-            if action in ("volume_up", "volume_down", "mute"):
+        if name == "media_control" or (
+                name == "media" and action in self._MEDIA_GROUP_ACTIONS):
+            if action in self._MEDIA_VOLUME_ACTIONS:
                 if ok:
                     self._request_system_volume()
                 else:
@@ -343,12 +411,17 @@ class DynamicBarController(QObject):
                         icon="info"))
                 return
             if ok:
+                title = ("Wiedergabe gestartet"
+                         if action in ("play_music", "play_local", "resume_local")
+                         else "Wiedergabe gesteuert")
                 self.flash(BarView(
-                    BarState.SUCCESS, title="Wiedergabe gesteuert",
-                    detail=text, icon="play"))
+                    BarState.SUCCESS, title=title, detail=text, icon="play"))
             else:
+                title = ("Wiedergabe fehlgeschlagen"
+                         if action in ("play_music", "play_local")
+                         else "Mediensteuerung fehlgeschlagen")
                 self.flash(BarView(
-                    BarState.ERROR, title="Mediensteuerung fehlgeschlagen",
+                    BarState.ERROR, title=title,
                     detail=text, icon="info"))
             return
 
@@ -379,10 +452,13 @@ class DynamicBarController(QObject):
             return
 
         # Lesende Werkzeuge bleiben ruhig; sichtbare Aktionen bestaetigen kurz.
-        if name in self._ACTION_TOOLS:
+        # Gruppen-Actions werden wie ihr altes Einzel-Tool behandelt.
+        equiv = self._action_equiv(name, args)
+        if equiv in self._ACTION_TOOLS:
             self.flash(BarView(
                 BarState.SUCCESS,
-                title=self._TOOL_TITLES.get(name, name.replace("_", " ").title()),
+                title=self._TOOL_TITLES.get(
+                    equiv, equiv.replace("_", " ").title()),
                 detail=text, icon="check",
             ))
 
@@ -612,7 +688,7 @@ class DynamicBarController(QObject):
     # ------------------------------------------------------------------
     @staticmethod
     def _app_name(args: Dict[str, Any]) -> str:
-        for key in ("name", "app", "application", "target", "path"):
+        for key in ("name", "app", "application", "program", "target", "path"):
             value = args.get(key)
             if value:
                 return str(value).strip()

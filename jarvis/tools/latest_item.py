@@ -44,19 +44,23 @@ CATEGORY_EXTENSIONS = {
     "code": [".py", ".js", ".ts", ".html", ".css", ".json", ".java", ".cs", ".cpp"],
 }
 
+# Ordnernamen je Sprache/Plattform. Linux (KDE/GNOME mit deutscher Locale)
+# legt "Schreibtisch", "Bilder", "Dokumente", "Musik" an; Windows nutzt
+# englische Namen (bzw. OneDrive-Unterordner). Nicht vorhandene Eintraege
+# werden beim Suchen einfach uebersprungen.
 LOCATION_ALIASES = {
-    "desktop": ("Desktop", os.path.join("OneDrive", "Desktop")),
-    "schreibtisch": ("Desktop", os.path.join("OneDrive", "Desktop")),
+    "desktop": ("Desktop", "Schreibtisch", os.path.join("OneDrive", "Desktop")),
+    "schreibtisch": ("Schreibtisch", "Desktop", os.path.join("OneDrive", "Desktop")),
     "downloads": ("Downloads",),
     "download": ("Downloads",),
-    "bilder": ("Pictures", os.path.join("OneDrive", "Bilder"),
+    "bilder": ("Pictures", "Bilder", os.path.join("OneDrive", "Bilder"),
                os.path.join("OneDrive", "Pictures")),
-    "pictures": ("Pictures",),
-    "dokumente": ("Documents", os.path.join("OneDrive", "Dokumente"),
+    "pictures": ("Pictures", "Bilder"),
+    "dokumente": ("Documents", "Dokumente", os.path.join("OneDrive", "Dokumente"),
                   os.path.join("OneDrive", "Documents")),
-    "documents": ("Documents",),
+    "documents": ("Documents", "Dokumente"),
     "videos": ("Videos",),
-    "musik": ("Music",),
+    "musik": ("Music", "Musik"),
 }
 
 DEFAULT_SEARCH_ORDER = ("desktop", "downloads", "bilder", "dokumente", "videos")
@@ -170,6 +174,16 @@ def _location_dirs(location: str) -> List[str]:
     key = str(location or "").strip().lower()
     home = os.path.expanduser("~")
     if key:
+        # Konkreter Pfad (enthaltet / oder ~) hat Vorrang vor Aliasnamen -
+        # sonst wuerde z.B. '/home/x/Videos/projekt' im Standard-Videos-Ordner
+        # landen statt im genannten Ordner.
+        raw_loc = str(location).strip().strip('"')
+        candidate = os.path.expandvars(os.path.expanduser(raw_loc))
+        looks_like_path = (os.sep in raw_loc or "/" in raw_loc
+                           or "\\" in raw_loc or raw_loc.startswith("~")
+                           or os.path.isabs(candidate))
+        if looks_like_path and os.path.isdir(candidate):
+            return [candidate]
         # Medal-Ordner zuerst (Clips/Thumbnails/Aufnahmen).
         if any(m in key for m in _MEDAL_KEYS):
             medal = _medal_dirs()
@@ -181,9 +195,6 @@ def _location_dirs(location: str) -> List[str]:
                     d for d in (os.path.join(home, sd) for sd in subdirs)
                     if os.path.isdir(d)
                 ]
-        candidate = os.path.expandvars(
-            os.path.expanduser(str(location).strip().strip('"'))
-        )
         if os.path.isdir(candidate):
             return [candidate]
     ordered: List[str] = []
@@ -324,7 +335,9 @@ def get_latest_item(item_type: str = "beides", location: str = "",
 
     kind = "Ordner" if os.path.isdir(best_path) else "Datei"
     try:
-        os.startfile(best_path)  # noqa: S606
+        from jarvis.utils import platform_compat
+
+        platform_compat.open_path(best_path)
         return True, (
             f"{kind} '{os.path.basename(best_path)}' wurde geoeffnet "
             f"(gefunden in {best_source or os.path.dirname(best_path)})."
@@ -536,7 +549,9 @@ def open_media_at(kategorie: str = "", zeit: str = "") -> Tuple[bool, str]:
     when = hint["label"] if hint else \
         _dt.fromtimestamp(best_mtime).strftime("am %d.%m. um %H:%M")
     try:
-        os.startfile(best_path)  # noqa: S606
+        from jarvis.utils import platform_compat
+
+        platform_compat.open_path(best_path)
         nice = _dt.fromtimestamp(best_mtime).strftime("%H:%M")
         return True, (
             f"'{os.path.basename(best_path)}' ({when}, gespeichert {nice}) "

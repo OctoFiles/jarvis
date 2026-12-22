@@ -18,7 +18,7 @@ _SETTING_SPECS: Dict[str, Tuple[str, float, float, Any]] = {
     "tts_pitch": ("int", -6.0, 6.0, None),
     "tts_warmth": ("int", 0.0, 100.0, None),
     "tts_voice_id": ("str", 0.0, 0.0, None),
-    "tts_engine": ("str", 0.0, 0.0, None),
+    "tts_engine": ("str", 0.0, 0.0, ("piper", "edge", "kokoro", "sapi")),
     "piper_voice": ("str", 0.0, 0.0, None),
     "tts_edge_voice": ("str", 0.0, 0.0, None),
     "kokoro_voice": ("str", 0.0, 0.0, None),
@@ -31,6 +31,11 @@ _SETTING_SPECS: Dict[str, Tuple[str, float, float, Any]] = {
     "language": ("str", 0.0, 0.0, None),
     "auto_listen_on_start": ("bool", 0.0, 1.0, None),
     "autostart": ("bool", 0.0, 1.0, None),
+    # Rechte-Stufen fuer Handy/Web, Telegram und Satellit (1 = lesen,
+    # 2 = aendern, 3 = alles). Damit kann Jarvis die Freigaben selbst setzen.
+    "remote_web_max_tier": ("int", 1.0, 3.0, None),
+    "remote_telegram_max_tier": ("int", 1.0, 3.0, None),
+    "remote_satellite_max_tier": ("int", 1.0, 3.0, None),
 }
 
 # Live-Anwender-Hooks: Schluessel -> Callable(value). Wird von der GUI
@@ -61,7 +66,13 @@ def unregister_live_hooks(keys) -> None:
 def _coerce(kind: str, raw: Any) -> Any:
     raw = str(raw).strip()
     if kind == "bool":
-        return raw.lower() in ("true", "1", "yes", "ja", "an", "on", "ein")
+        low = raw.lower()
+        if low in ("true", "1", "yes", "ja", "an", "on", "ein"):
+            return True
+        if low in ("false", "0", "no", "nein", "aus", "off", "ausgeschaltet"):
+            return False
+        # Kein stilles 'False' bei Tippfehlern wie '0.8' oder 'vielleicht'.
+        raise ValueError(f"kein Wahrheitswert: {raw!r}")
     if kind == "int":
         return int(float(raw))
     if kind == "float":
@@ -78,7 +89,7 @@ def set_setting(settings, key: str, value: str) -> Tuple[bool, str]:
         return False, (
             f"'{key}' kann ich nicht selbst aendern. Erlaubt: {allowed}"
         )
-    kind, lo, hi, _ = spec
+    kind, lo, hi, allowed = spec
     try:
         new_value = _coerce(kind, value)
     except (OverflowError, ValueError, TypeError):
@@ -86,6 +97,14 @@ def set_setting(settings, key: str, value: str) -> Tuple[bool, str]:
 
     if kind in ("int", "float"):
         new_value = max(lo, min(hi, new_value))
+    elif allowed:
+        choice = str(new_value).strip().lower()
+        if choice not in allowed:
+            return False, (
+                f"'{value}' ist fuer {key} nicht erlaubt. Erlaubt: "
+                + ", ".join(allowed)
+            )
+        new_value = choice
 
     try:
         setattr(settings, key, new_value)
@@ -127,13 +146,16 @@ def _pick_sapi_voice(female: bool, name: str = "") -> Tuple[bool, Optional[str],
 
     def is_female(vname: str) -> bool:
         low = vname.lower()
+        # espeak-ng unter Linux heisst z. B. "german+f1" (weiblich).
         return any(k in low for k in ("hedda", "katja", "anna", "zira",
-                                      "female", "frau", "weiblich"))
+                                      "female", "frau", "weiblich")) or "+f" in low
 
     def is_male(vname: str) -> bool:
         low = vname.lower()
         return any(k in low for k in ("stefan", "david", "mark",
-                                      "male", "maennlich", "männlich", "mann"))
+                                      "male", "maennlich", "männlich", "mann")) or (
+            "+m" in low  # espeak-ng: "german+m3"
+        )
 
     candidates = []
     for v in voices:
@@ -158,8 +180,8 @@ def set_voice(settings, preference: str) -> Tuple[bool, str]:
     """Aendert Jarvis' Stimme ueber Geschlecht oder Namen (z.B. 'weiblich').
 
     Nutzt bei Piper eine passende neuronale Stimme; falls diese nicht installiert
-    ist und Downloads deaktiviert sind, wird automatisch auf eine Windows-Stimme
-    (SAPI) umgeschaltet, damit die Aenderung sicher wirkt.
+    ist und Downloads deaktiviert sind, wird automatisch auf die System-Stimme
+    (Windows: SAPI, Linux: espeak-ng) umgeschaltet.
     """
     pref = (preference or "").strip().lower()
     engine = (getattr(settings, "tts_engine", "piper") or "piper").lower()
@@ -167,7 +189,7 @@ def set_voice(settings, preference: str) -> Tuple[bool, str]:
     is_male = pref in ("männlich", "maennlich", "male", "mann", "männliche", "maennliche")
 
     if engine == "piper":
-        from jarvis.tts.piper_tts import PIPER_VOICES
+        from jarvis.tts.piper_voice import PIPER_VOICES
 
         if is_female:
             target = next((v for v in PIPER_VOICES if "weiblich" in v[1].lower()), None)
@@ -185,7 +207,7 @@ def set_voice(settings, preference: str) -> Tuple[bool, str]:
         label = target[1]
 
         from jarvis.config.settings import piper_dir
-        from jarvis.tts.piper_tts import PiperTTS
+        from jarvis.tts.piper_voice import PiperTTS
 
         try:
             pt = PiperTTS(piper_dir(), voice_name, allow_downloads=settings.allow_downloads)
@@ -208,7 +230,7 @@ def set_voice(settings, preference: str) -> Tuple[bool, str]:
                 _fire_hook("tts_voice_id", sid)
                 return True, (
                     f"Neuronale Stimme '{label}' ist nicht installiert (Downloads aus). "
-                    f"Ich nutze daher die Windows-Stimme '{sname}'."
+                    f"Ich nutze daher die System-Stimme '{sname}'."
                 )
             return False, (
                 f"Die Stimme '{label}' ist nicht installiert und automatische Downloads "
@@ -230,7 +252,11 @@ def set_voice(settings, preference: str) -> Tuple[bool, str]:
         if is_female:
             target = next((v[0] for v in EDGE_VOICES if "weiblich" in v[1]), None)
         elif is_male:
-            target = next((v[0] for v in EDGE_VOICES if "maennlich" in v[1]), None)
+            target = next(
+                (v[0] for v in EDGE_VOICES
+                 if "männlich" in v[1] or "maennlich" in v[1]),
+                None,
+            )
         else:
             target = next(
                 (v[0] for v in EDGE_VOICES
@@ -262,14 +288,16 @@ def set_voice(settings, preference: str) -> Tuple[bool, str]:
             return res
         return True, f"Stimme auf Kokoro '{target[1]}' gesetzt."
 
-    # SAPI-Pfad
-    ok, sid, sname = _pick_sapi_voice(is_female, pref)
+    # SAPI-Pfad: 'weiblich'/'maennlich' sind Geschlechter, kein Stimmname.
+    ok, sid, sname = _pick_sapi_voice(
+        is_female, "" if (is_female or is_male) else pref)
     if not ok:
-        return False, "Keine Windows-Stimme verfuegbar (pyttsx3 fehlt?)."
+        return False, ("Keine System-Stimme verfuegbar (pyttsx3 bzw. espeak-ng "
+                       "fehlt?).")
     res = set_setting(settings, "tts_voice_id", sid)
     if not res[0]:
         return res
-    return True, f"Windows-Stimme auf '{sname}' gesetzt."
+    return True, f"System-Stimme auf '{sname}' gesetzt."
 
 
 def _fire_hook(key: str, value: Any) -> None:

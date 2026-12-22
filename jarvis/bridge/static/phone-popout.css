@@ -1,0 +1,217 @@
+/* Pop-out-Fenster (Handy-Bildschirm / Handy-Kamera) der Tauri-Desktop-App.
+   Eigenes Stylesheet, damit das Haupt-Stylesheet unberuehrt bleibt.
+   Dunkles Bernstein-Design, scharfe Kanten, keine teuren Filter/Blurs. */
+
+* { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: #07080b;
+  color: #ece7df;
+  font-family: "Segoe UI Variable Text", "Segoe UI", Inter, system-ui,
+    -apple-system, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+  color-scheme: dark;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+}
+
+/* ---------- Bedienleiste ---------- */
+#popBar {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  background: linear-gradient(180deg, #17120d 0%, #100d09 100%);
+  border-bottom: 1px solid rgba(255, 168, 72, .22);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#popTitleWrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  min-width: 0;
+  padding-right: 10px;
+}
+
+#popTitleIcon {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  color: #ffb45c;
+}
+
+#popTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: .2px;
+  color: #ffbe6e;
+}
+
+#popBar button {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  cursor: pointer;
+  background: #1a1a20;
+  color: #e9e3da;
+  border: 1px solid rgba(255, 255, 255, .13);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: .1px;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background-color .12s ease, border-color .12s ease,
+    color .12s ease, transform .08s ease;
+}
+
+#popBar button:hover {
+  background: #26241f;
+  border-color: rgba(255, 178, 80, .42);
+  color: #fff4e4;
+}
+
+#popBar button:active { transform: scale(.97); }
+
+#popBar button:focus-visible {
+  outline: 2px solid rgba(255, 178, 62, .8);
+  outline-offset: 2px;
+}
+
+#popBar button[aria-pressed="true"] {
+  background: rgba(255, 154, 46, .14);
+  border-color: rgba(255, 178, 80, .75);
+  color: #ffc879;
+}
+
+#popClose {
+  color: #ffb0a8;
+  border-color: rgba(224, 108, 108, .42);
+}
+
+#popClose:hover {
+  background: rgba(224, 108, 108, .16);
+  border-color: rgba(255, 138, 128, .75);
+  color: #ffd4cf;
+}
+
+#popBar .pop-ico {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+}
+
+/* Vollbild-Symbol als CSS-Maske (der Knopftext bleibt reiner Text).
+   Symbol wechselt je nach Zustand zwischen Vollbild und Verlassen. */
+#popFull::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  background-color: currentColor;
+  -webkit-mask: var(--ico-full) center / contain no-repeat;
+  mask: var(--ico-full) center / contain no-repeat;
+}
+#popFull {
+  --ico-full: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 4H4v5'/%3E%3Cpath d='M15 4h5v5'/%3E%3Cpath d='M15 20h5v-5'/%3E%3Cpath d='M9 20H4v-5'/%3E%3C/svg%3E");
+}
+#popFull[aria-pressed="true"] {
+  --ico-full: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 9h5V4'/%3E%3Cpath d='M20 9h-5V4'/%3E%3Cpath d='M20 15h-5v5'/%3E%3Cpath d='M4 15h5v5'/%3E%3C/svg%3E");
+}
+
+/* ---------- Buehne ---------- */
+#popStage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 42%, #12100d 0%, #080706 58%, #030303 100%);
+}
+
+#popCanvas, #popCam {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: transparent;
+}
+
+#popCanvas {
+  image-rendering: auto;
+}
+
+#popCam {
+  image-rendering: auto;
+}
+
+#popCanvas.hidden, #popCam.hidden { display: none !important; }
+
+/* ---------- Warte-/Verbindungs-Overlay ---------- */
+#popMsg {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+  color: #b9a488;
+  font-size: 13px;
+  letter-spacing: .2px;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 45%, rgba(255, 154, 46, .05) 0%, rgba(0, 0, 0, 0) 62%);
+}
+
+#popMsg.hidden { display: none !important; }
+
+.pop-spinner {
+  display: block;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 178, 80, .18);
+  border-top-color: #ffb45c;
+  animation: pop-spin .9s linear infinite;
+  will-change: transform;
+}
+
+@keyframes pop-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pop-spinner { animation: none; border-top-color: rgba(255, 178, 80, .5); }
+  #popBar button { transition: none; }
+}

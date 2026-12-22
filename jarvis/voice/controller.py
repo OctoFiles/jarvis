@@ -11,6 +11,7 @@ import statistics
 import threading
 import time
 from collections import deque
+from difflib import SequenceMatcher
 
 import numpy as np
 from PySide6.QtCore import QThread, Signal
@@ -21,8 +22,21 @@ from jarvis.voice.recorder import (
 )
 from jarvis.voice import mic_select
 from jarvis.voice.stt import Transcriber, TranscriberError
+from jarvis.voice.hallucination import clean_transcript
 
-FOLLOWUP_WINDOW_SECONDS = 8.0   # Mikrofon bleibt nach jeder Antwort so lange offen
+FOLLOWUP_WINDOW_SECONDS = 6.0   # Mikrofon bleibt nach jeder Antwort so lange offen
+# Wie oft nach einer Antwort ohne Wake-Word nachgefasst werden darf. Ohne
+# diese Grenze lief die Nachfrage-Schleife endlos: Musik/Fernsehton im Raum
+# wurde in jeder Runde als neue Frage transkribiert, Jarvis antwortete
+# durchgehend und kam nie in den Hotword-Standby zurueck.
+MAX_FOLLOWUPS = 2
+# Obergrenze fuer die gesamte Nachfrage-Kette (Antwort + 6-s-Fenster je Runde).
+FOLLOWUP_CHAIN_SECONDS = 45.0
+# Absolute Notbremse fuer EINE Aeusserung. 45 s waren zu lang, 25 s noch
+# zu lang: bei Dauer-Hintergrund (Discord, Musik, lautes Mikrofon) blieb das
+# Mikrofon offen und Jarvis wirkte, als hoerte er nie auf zu zuhoeren.
+# 15 s reichen fuer einen langen gesprochenen Satz.
+MAX_UTTERANCE_SECONDS = 15.0
 ANSWER_DONE_TIMEOUT_SECONDS = 180.0  # Sicherheitsnetz, falls die GUI nicht meldet
 BARGE_IN_FRAMES = 6             # ~0.3 s kontinuierliche Sprache = Unterbrechung
 # Ende der Aeusserung (VAD-Nachlauf). 1,2 s waren zu knapp: wer mitten im
@@ -46,18 +60,71 @@ SINGLE_STOP_WORDS = frozenset({
     "stopp", "stop", "halt", "ruhe", "schweig", "abbrechen", "abbruch",
     "stille", "genug", "aufhoeren", "aufhoren", "aus",
 })
-# Fuer FREIE Sprache (nicht nur "stop") reicht ein klarer Sprachpegel. Ein
-# Vergleich gegen das eigene Echo bringt hier nichts: das Echo-Maximum passt
-# sich sofort an, sodass laengeres Dazwischenreden nie "lauter" waere. Ob es
-# wirklich der Benutzer ist, entscheidet stattdessen der Textabgleich mit dem
-# gerade vorgelesenen Satz (speech_overlap).
+# Freie Zwischenrede (weder Stop-Befehl noch Wake-Wort) bricht keine Antwort
+# mehr ab: Hintergrundton (YouTube, Musik, TV) wuerde sonst staendig laufende
+# Antworten killen. Unterbrechen darf nur ein klarer Stop-Befehl, das
+# Wake-Word oder eine klar an Jarvis gerichtete Aeusserung (siehe
+# is_directed_barge_in); der Echo-/Textabgleich schuetzt zusaetzlich vor TTS.
 BARGE_IN_SPEECH_MIN_RMS = 0.012
+
+# Gespraechsmodus am PC - gleiches Hoerverhalten wie der Handy-Anruf
+# (VoiceCallSession): offenes Mikrofon, 0,9 s Stille beendet die Aussage,
+# jede klare Zwischenrede unterbricht sofort, kein 6-s-/Nachfrage-Limit.
+CALL_SILENCE_S = 0.9
+CALL_MIN_UTTERANCE_S = 0.30
+CALL_PRE_ROLL_FRAMES = 8          # ~0,64 s Vorlauf (80-ms-Frames)
+CALL_BARGE_IN_FRAMES = 4          # ~0,32 s Sprache = Unterbrechung
+CALL_MAX_UTTERANCE_S = 15.0
+CALL_VALIDATE_INTERVAL = 0.55
+CALL_SPEECH_FLOOR = 0.015         # absolut: ganz leise Geraeusche ignorieren
+CALL_FIRST_WAIT_S = 8.0           # nach "Hey Jarvis" auf den Befehl warten
+CALL_FOLLOWUP_WAIT_S = 5.0        # nach der Antwort auf Nachsatz warten
+CALL_BARGE_WORDS = frozenset({
+    "stopp", "stop", "halt", "ruhe", "schweig", "abbrechen", "abbruch",
+    "stille", "genug", "aufhoeren", "aufhoren", "aus",
+    "nein", "warte", "falsch", "doch", "nicht", "quatsch", "moment",
+    "anhalten",
+})
 
 WAKE_VARIANTS = (
     "hey jarvis", "jarvis", "jarwis", "jarbis", "jarves", "jarvise",
     "jar vis", "dschawis", "jasper", "javis", "tscharwis", "dschawiss",
+    # Whisper schreibt das Wort oft so (Log: "Hey Javas.", Score 0.96 wurde
+    # danach verworfen) - ohne diese Formen reisst jedes zweite Wake-Word ab.
+    "javas", "jarwas", "jervis", "jarvus", "jarbas",
+    # "Hey, Job.": Whisper hoert den Kurznamen oft als englisches Wort.
+    # Ohne diese Varianten wurde der Treffer als Befehl ans Modell geschickt.
+    "hey job", "hey jobs", "hey jop", "hey job's",
 )
 MIN_COMMAND_WORDS_AFTER_WAKE = 2
+
+# Zweitpruefung nach einem Hotword-Treffer. openWakeWord schlaegt bei Musik,
+# Geraueschen und aehnlich klingenden Woertern gelegentlich mit hohem Score
+# (0.8) an, obwohl niemand "Jarvis" sagt - Jarvis sagte dann grundlos "Ja?".
+# Deshalb wird der Mitschnitt des Treffers einmal schnell transkribiert:
+# steht dort kein "Jarvis", wird der Treffer verworfen (kein Sound, kein
+# Zuhoeren, zurueck in den Standby).
+# Deaktiviert: Die Zweitpruefung lief mit dem grossen Whisper-Modell (~4 s)
+# und blockierte vor der Aufnahme den ersten Befehl. Der Wake-Gate-Treffer
+# gilt sofort; Fehltreffer werden ueber VAD/Zeitfenster abgefangen.
+WAKE_VERIFY_ENABLED = False
+WAKE_VERIFY_MIN_RATIO = 0.70
+
+
+def _mentions_wake(text: str, wake_word: str = "jarvis") -> bool:
+    """Steht das Wake-Word (auch verhoert) im Text?"""
+    if contains_wake_word(text, wake_word):
+        return True
+    target = normalize_for_wake(wake_word) or "jarvis"
+    # Nur Woerter mit demselben Anfang zulassen ("jav..."): sonst rutschen
+    # beliebige kurze Woerter aus dem Raum durch die Aehnlichkeitspruefung.
+    prefix = target[:3]
+    for token in normalize_for_wake(text).split():
+        if len(token) < 4 or not token.startswith(prefix):
+            continue
+        if SequenceMatcher(None, token, target).ratio() >= WAKE_VERIFY_MIN_RATIO:
+            return True
+    return False
 
 
 def _rms(audio) -> float:
@@ -82,6 +149,26 @@ def _speech_peak(audio, frame: int = 1280, percentile: float = 90.0) -> float:
     blocks = data[:count * frame].reshape(count, frame)
     levels = np.sqrt(np.mean(blocks ** 2, axis=1))
     return float(np.percentile(levels, percentile))
+
+
+def _is_quiet_stop(text: str, audio) -> bool:
+    """Ein leises, einzeln erfundenes "Stop" darf keine Antwort abbrechen.
+
+    Whisper hoert bei Rauschen und Nachhall gelegentlich ein isoliertes
+    "Stop". Nur klar gesprochene Abbrueche (Pegel ueber dem Barge-In-Minimum)
+    duerfen die laufende Antwort beenden.
+    """
+    try:
+        if not looks_like_stop_command(text):
+            return False
+    except Exception:
+        return False
+    peak = _speech_peak(audio)
+    if peak >= BARGE_IN_SPEECH_MIN_RMS:
+        return False
+    log.info("Leiser Stop ignoriert (peak %.3f): %r", peak,
+             (text or "").strip()[:60])
+    return True
 
 
 def normalize_for_wake(text: str) -> str:
@@ -155,6 +242,13 @@ def find_wake_span(text: str, wake_word: str = "jarvis"):
         position = haystack.find(variant)
         if position >= 0:
             return (position, position + len(variant))
+        # Satzzeichen werden zu Leerzeichen: "Hey, Job." ergibt zwei
+        # Leerzeichen zwischen den Woertern. Flexibler Abstand findet die
+        # Variante trotzdem, ohne die Laengen-Zuordnung zu zerstoeren.
+        pattern = r"\s+".join(re.escape(part) for part in variant.split())
+        match = re.search(pattern, haystack)
+        if match:
+            return (match.start(), match.end())
     return None
 
 
@@ -240,6 +334,22 @@ def speech_overlap(heard: str, spoken: str) -> float:
     return len(heard_words & spoken_words) / len(heard_words)
 
 
+def is_directed_barge_in(text: str, wake_word: str = "jarvis") -> bool:
+    """Ist eine Zwischenrede klar an Jarvis gerichtet (Stop-Befehl/Wake)?
+
+    Freie Sprache ohne Anrede oder Stop-Befehl darf keine Antwort abbrechen:
+    Sonst reisst Hintergrundton (YouTube, Musik, TV, Podcast) staendig
+    laufende Antworten ab. Genau das passierte am 2026-12-19 um 13:47, als
+    ein YouTube-Satz ("Let the sky fall.") den Minecraft-Befehl abbrach.
+    """
+    text = (text or "").strip()
+    if not text:
+        return False
+    if looks_like_stop_command(text):
+        return True
+    return _mentions_wake(text, wake_word)
+
+
 class VoiceController(QThread):
     state_changed = Signal(str)          # "listening" | "transcribing" | "standby" | "off"
     transcript_ready = Signal(str)
@@ -255,8 +365,16 @@ class VoiceController(QThread):
         self._settings = settings
         self._transcriber = transcriber
         self._enabled = False
-        self._once_mode = False
         self._armed = False
+        # "Jetzt zuhören" aus Tray/Mikrofonknopf: Force-Trigger fuer das
+        # Wake-Gate. Der Dauerbetrieb bleibt dabei unangetastet.
+        self._manual_listen = threading.Event()
+        # True nur fuer einen manuellen Einzelauftrag ohne Dauerbetrieb.
+        self._manual_once = False
+        # Der Nutzer will den Dauerbetrieb (nicht nur eine Einzelaufnahme).
+        self._continuous_wanted = False
+        # Grund des letzten Gate-Aufnahmeendes (Ruhe/Sprachspitze/Limit ...).
+        self.last_capture_end_reason = ""
         # True, waehrend Jarvis selbst spricht (TTS) - verhindert, dass er
         # seine eigene Antwort aufnimmt und sich damit selbst abschaltet.
         self.suppress_input = False
@@ -277,29 +395,63 @@ class VoiceController(QThread):
         # Text, der beim Unterbrechen gerade gesprochen wurde - damit der
         # Nachlauf nicht nur als Echo durchgeht.
         self._interrupt_spoken_text = ""
+        # Rauschpegel fuer den Gespraechsmodus (wird laufend angepasst).
+        self._call_noise = 0.04
 
     # ------------------------------------------------------------------
     def is_listening(self) -> bool:
         return self.isRunning() and self._enabled
 
-    def start_once(self) -> None:
+    def start_continuous(self) -> None:
+        """Dauerbetrieb. Laeuft schon ein Gate-Thread, nur den Wunsch merken."""
         if self.isRunning():
+            # Eine laufende Einzelaufnahme laeuft zu Ende, statt mitten im
+            # Satz zu sterben; danach bleibt der Thread im Dauerbetrieb.
+            self._continuous_wanted = True
+            self._manual_once = False
+            self._enabled = True
             return
+        self._manual_listen.clear()
         self._enabled = True
-        self._once_mode = True
+        self._continuous_wanted = True
+        self._manual_once = False
         self._armed = False
         self.start()
 
-    def start_continuous(self) -> None:
+    def request_once(self) -> None:
+        """'Jetzt zuhoeren': genau eine Aufnahme ohne neues Wake-Word."""
         if self.isRunning():
+            if not self._enabled:
+                # Thread laeuft gerade aus: keinen Force-Trigger fuer den
+                # naechsten Start hinterlassen.
+                return
+            if self._manual_once and not self._continuous_wanted:
+                # Zweiter Klick bricht die laufende Einzelaufnahme ab.
+                self.stop_listening()
+                return
+            self._manual_listen.set()
+            # Spricht Jarvis gerade, soll "Jetzt zuhoeren" die Ausgabe
+            # beenden und direkt in die naechste Aufnahme gehen.
+            self.answer_done_event.set()
+            if self.output_playing and self._spoken_text:
+                self.interrupt_triggered.emit()
             return
+        self._manual_listen.clear()
         self._enabled = True
-        self._once_mode = False
+        self._continuous_wanted = False
+        self._manual_once = True
         self._armed = False
+        self._manual_listen.set()
         self.start()
+
+    def is_continuous(self) -> bool:
+        return self.isRunning() and self._enabled and self._continuous_wanted
 
     def stop_listening(self) -> None:
         self._enabled = False
+        self._continuous_wanted = False
+        self._manual_once = False
+        self._manual_listen.clear()
 
     def set_spoken_text(self, text: str) -> None:
         """Merkt sich, was Jarvis gerade vorliest (fuer die Echo-Erkennung).
@@ -321,7 +473,7 @@ class VoiceController(QThread):
     def run(self) -> None:
         wake_enabled = bool(getattr(self._settings, "wake_word_enabled", True))
         gate = None
-        if not self._once_mode and wake_enabled:
+        if wake_enabled or self._manual_once:
             device = int(getattr(self._settings, "mic_device_index", -1))
             try:
                 from jarvis.voice.wake_gate import WakeWordGate
@@ -347,8 +499,16 @@ class VoiceController(QThread):
     def _run_gated(self, gate) -> None:
         """Standby mit Hotword-Gate: STT/LLM laufen nur nach Detektion."""
         log.info("Sprachsteuerung im Hotword-Standby (openWakeWord)")
+        # Lokales Whisper im Hintergrund vorladen, damit der erste Befehl
+        # nicht ~10 s auf den Modell-Load warten muss. Das Gate lauscht
+        # waehrenddessen schon; der Wake-Treffer wird nicht blockiert.
+        threading.Thread(target=self._warm_verify_model, daemon=True,
+                         name="jarvis-stt-warmup").start()
         # Das Gate fuer die Weboberflaeche sichtbar machen (Live-Pegel).
         self._gate = gate
+        # Ein einzelner Fehler (Mikrofon kurz belegt, Stream abgerissen) soll
+        # den Dauerbetrieb nicht sofort beenden - erst nach 3 Fehlversuchen.
+        gate_failures = 0
         try:
             while self._enabled:
                 # STANDBY: exklusiv aufs Wake Word lauschen (Low-CPU,
@@ -357,9 +517,14 @@ class VoiceController(QThread):
                 # letzten Aufnahmewert weiter und der Kern pulsiert, obwohl
                 # Jarvis nur noch auf das Wake-Word wartet.
                 self._level = 0.0
+                # Pegel an die Oberflaeche zuruecksetzen, damit der Kern im
+                # Standby ganz ruhig bleibt (statt den letzten Aufnahmewert
+                # weiterzupulsieren).
+                self.level_updated.emit(0.0)
                 self.state_changed.emit("standby")
                 try:
                     gate.start()
+                    gate_failures = 0
                     self._active_mic = gate.active_device
                     label = gate.device_label or f"Index {gate.active_device}"
                     self._mic_label = label
@@ -371,74 +536,76 @@ class VoiceController(QThread):
                         self.info_message.emit(
                             "Kein Mikrofon-Signal - bitte Mikrofon anschliessen "
                             "oder am Headset entsperren")
-                    triggered = gate.wait_for_trigger(lambda: self._enabled)
+                    triggered = gate.wait_for_trigger(
+                        lambda: self._enabled, self._manual_listen)
                     if not triggered or not self._enabled:
                         break
                 except Exception as exc:
                     log.exception("Hotword-Standby fehlgeschlagen")
-                    if self._enabled:
+                    gate_failures += 1
+                    if not self._enabled:
+                        break
+                    if gate_failures >= 3:
                         self.error_occurred.emit(
                             f"Hotword-Standby fehlgeschlagen: {exc}"
                         )
-                    break
+                        break
+                    log.warning(
+                        "Hotword-Standby: neuer Versuch %d/3 in 2 s",
+                        gate_failures)
+                    time.sleep(2.0)
+                    continue
 
                 # Gate-Stream BLEIBT offen, damit Barge-In (waehrend der
                 # Antwort) die Mikrofon-Frames mitnutzen kann.
+                manual = bool(getattr(gate, "last_trigger_manual", False))
+                # Zweitpruefung NICHT mehr blockierend vor der Aufnahme:
+                # Whisper brauchte dafuer 4-5 s (erster Kaltstart), in dieser
+                # Zeit war der erste Befehl schon gesprochen und ging verloren.
+                # Sie laeuft jetzt parallel zur Aufnahme und verwirft nur noch
+                # eindeutige Fehltreffer, bevor ein Befehl an den Agenten geht.
+                wake_verify = None
+                if not manual and WAKE_VERIFY_ENABLED:
+                    wake_audio = None
+                    try:
+                        wake_audio = gate.last_wake_audio()
+                        if wake_audio is not None:
+                            wake_audio = np.array(wake_audio, copy=True)
+                    except Exception:
+                        wake_audio = None
+                    verify_event = threading.Event()
+                    verify_result = {"ok": True}
+
+                    def _verify() -> None:
+                        try:
+                            verify_result["ok"] = bool(
+                                self._wake_word_confirmed(gate, audio=wake_audio))
+                        except Exception:
+                            verify_result["ok"] = True
+                        finally:
+                            verify_event.set()
+
+                    threading.Thread(target=_verify, daemon=True,
+                                     name="jarvis-wake-verify").start()
+                    wake_verify = (verify_event, verify_result)
                 self.wake_detected.emit()
                 # Sofort sichtbar "hoert zu": die Oberflaeche soll schon mit
                 # dem Wake-Word umschalten, nicht erst wenn die Aufnahme nach
                 # dem Bestaetigungs-Sound wirklich laeuft.
                 self.state_changed.emit("listening")
-                # Kurze Pause: Bestaetigungs-Sound nicht mitaufnehmen; die
-                # GUI schaltet suppress_input bis zum Sound-Ende.
-                time.sleep(0.3)
+                # Bestaetigungs-Sound abwarten, aber die bereits gepufferten
+                # Frames (Befehl direkt nach "Hey Jarvis") NICHT verwerfen.
+                time.sleep(0.25)
                 self._wait_while_suppressed()
 
-                # Gate schliessen: WDM-KS-Geraete erlauben keinen zweiten
-                # Stream, sonst verstummt das Gate und die Standby-Pruefung
-                # haelt das Mikrofon faelschlich fuer tot.
-                status, audio = self._capture_command(gate)
-                if status == "abort" or not self._enabled:
+                self._run_call_session(
+                    gate, manual_once=(self._manual_once and not self._continuous_wanted),
+                    wake_verify=wake_verify)
+                if self._manual_once and not self._continuous_wanted:
+                    # "Jetzt zuhoeren" ist beantwortet: zurueck in den Standby,
+                    # auch wenn der Dauerbetrieb nie eingeschaltet war.
                     break
-                if status == "timeout":
-                    continue          # 6 s Stille -> Status = STANDBY
-                text = self._transcribe(audio)
-                if not (text and self._enabled):
-                    continue
-                command = self._strip_wake_from_command(text)
-                if not command:
-                    continue
-                self._last_question_text = command
-                # Timer-Reset: jede Frage wartet auf ihr EIGENES Antwort-Ende,
-                # danach startet das 6-s-Fenster neu.
-                self.answer_done_event.clear()
-                self.transcript_ready.emit(command)
-                self.state_changed.emit("thinking")
-
-                # Follow-up-Schleife: nach jeder abgeschlossenen Antwort
-                # bleibt das Mikrofon fuer genau 6 Sekunden offen. Der Timer
-                # beginnt erst, wenn die GUI das Ende der vollstaendig
-                # abgespielten Antwort meldet (LLM-Wartezeit zaehlt nicht).
-                # Waehrend der Ausgabe erkennt ein VAD-Monitor Barge-In;
-                # dann wechselt Jarvis sofort in den Aufnahmemodus.
-                while self._enabled:
-                    self._wait_for_answer_done(gate)
-                    if not self._enabled:
-                        break
-                    self._wait_while_suppressed()
-                    status, audio = self._capture_command(gate)
-                    if status == "abort" or not self._enabled:
-                        return
-                    if status == "timeout":
-                        break         # 6 s Stille -> Status = STANDBY
-                    text = self._transcribe(audio)
-                    if text and self._enabled:
-                        self._last_question_text = text
-                        # Timer-Reset fuer die neue Frage (siehe oben).
-                        self.answer_done_event.clear()
-                        self.transcript_ready.emit(text)
-                        self.state_changed.emit("thinking")
-                # Zurueck in den Hotword-Standby
+                # Zurueck in den Hotword-Standby (z.B. nach "auflegen").
 
         except MicUnavailableError as exc:
             if self._enabled:
@@ -456,6 +623,83 @@ class VoiceController(QThread):
             self.state_changed.emit("off")
             self.listening_stopped.emit()
             log.info("Sprachsteuerung beendet")
+
+    def _warm_verify_model(self) -> None:
+        """Laedt die Spracherkennung im Hintergrund fuer die Wake-Pruefung."""
+        try:
+            # is_loaded ist je nach Transcriber ein Attribut ODER eine Methode.
+            loaded = getattr(self._transcriber, "is_loaded", False)
+            if callable(loaded):
+                loaded = loaded()
+            if loaded:
+                return
+            log.info("Lade Spracherkennung im Hintergrund (Wake-Word-Pruefung) ...")
+            self._transcriber.ensure_loaded()
+            log.info("Wake-Word-Pruefung bereit")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Wake-Word-Pruefung: Modell nicht vorladbar (%s)", exc)
+
+    def _wake_word_confirmed(self, gate, audio=None) -> bool:
+        """Zweitpruefung: wurde beim Treffer wirklich 'Jarvis' gesagt?
+
+        openWakeWord allein ist zu empfindlich: Musik, Tuerknallen oder ein
+        aehnlich klingendes Wort reichen fuer Score 0.8, danach hoerte Jarvis
+        sechs Sekunden umsonst zu und sagte vorher grundlos "Ja?". Hier wird
+        der Audiomitschnitt des Treffers (letzte ~3 s) einmal schnell mit
+        Whisper geprueft. Faellt die Pruefung technisch aus (kein Modell,
+        Fehler), bleibt der Treffer gueltig - lieber einmal zu viel zuhoeren
+        als das Wake-Word unbrauchbar machen.
+        """
+        if not WAKE_VERIFY_ENABLED:
+            return True
+        # Ohne geladenes Whisper-Modell dauert die Pruefung ~25 s (das Modell
+        # wird erst geladen). In dieser Zeit spricht der Nutzer laengst
+        # weiter, die Aufnahme startet danach ins Leere - genau der gemeldete
+        # Riesen-Delay. Solange das Modell nicht bereit ist, gilt der Treffer
+        # des Wake-Modells (Schwelle + Verhoerer-Liste oben).
+        try:
+            loaded = getattr(self._transcriber, "is_loaded", False)
+            if callable(loaded):
+                loaded = loaded()
+        except Exception:
+            loaded = False
+        if not loaded:
+            log.info("Wake-Word ohne Zweitpruefung (Spracherkennung noch nicht geladen)")
+            return True
+        if audio is None:
+            try:
+                audio = gate.last_wake_audio()
+            except Exception:
+                audio = None
+        if audio is None or np.size(audio) < SAMPLE_RATE // 2:
+            return True
+        data = np.asarray(audio)
+        if np.issubdtype(data.dtype, np.integer):
+            data = data.astype("float32") / 32768.0
+        else:
+            data = data.astype("float32")
+        # Nur die letzten ~1,8 s pruefen. Das genuegt fuer "Jarvis" und haelt
+        # die Verifikation kurz - sie laeuft VOR der Aufnahme und verzoegert
+        # damit jedes "Hey Jarvis".
+        limit = int(SAMPLE_RATE * 1.8)
+        if data.size > limit:
+            data = data[-limit:]
+        wake_word = getattr(self._settings, "wake_word", "jarvis") or "jarvis"
+        language = getattr(self._settings, "stt_language", "de")
+        try:
+            text = self._transcriber.transcribe(
+                data, language=language, quick=True) or ""
+        except TranscriberError as exc:
+            log.debug("Wake-Pruefung nicht moeglich (%s) - Treffer gilt", exc)
+            return True
+        except Exception:
+            log.exception("Wake-Pruefung fehlgeschlagen - Treffer gilt")
+            return True
+        if _mentions_wake(text, wake_word):
+            return True
+        log.info("Wake-Word verworfen - kein 'Jarvis' im Mitschnitt (%r, peak %.3f)",
+                 text.strip()[:80] or "-", _speech_peak(data))
+        return False
 
     def _pause_tolerance(self) -> float:
         """Ruhezeit bis zum Ende der Aeusserung (aus den Einstellungen)."""
@@ -491,6 +735,8 @@ class VoiceController(QThread):
         noise_floor = 0.001      # wird aus den Frames gelernt
         base = 0.0025            # Sprach-Schwelle ueber dem Raum
         started = time.monotonic()
+        wake_word = getattr(self._settings, "wake_word", "jarvis") or "jarvis"
+        last_ignored_snippet = ""
         if not bool(getattr(self._settings, "barge_in_enabled", True)):
             # Unterbrechen abgeschaltet: nur auf das Antwort-Ende warten.
             while self._enabled and not self.answer_done_event.is_set():
@@ -579,12 +825,13 @@ class VoiceController(QThread):
                 else:
                     loud_frames = max(0, loud_frames - 1)
 
-                # 3) Whisper-Verifikation (alle ~1,4 s): erkennt sowohl
-                #    "Jarvis stop" als auch normale Zwischenrede. Damit kann
-                #    der Benutzer Jarvis mitten im Satz unterbrechen, ohne
-                #    "Hey Jarvis" zu sagen.
+                # 3) Whisper-Verifikation (alle ~0,7 s): erkennt Stop-Befehle
+                #    (auch ohne Wake-Word, z.B. "Stopp!") und klar an Jarvis
+                #    gerichtete Zwischenrede ("Jarvis, warte mal"). Beliebige
+                #    Hintergrundsprache ohne Anrede/Stop wird ignoriert.
                 now_monotonic = time.monotonic()
-                if now_monotonic - last_whisper_check >= BARGE_IN_WHISPER_INTERVAL:
+                if (now_monotonic - last_whisper_check >= BARGE_IN_WHISPER_INTERVAL
+                        and elapsed >= 0.6):
                     last_whisper_check = now_monotonic
                     if len(pre_frames) >= 12:   # mind. ~1 s Audio vorhanden
                         tail = np.concatenate(list(pre_frames)[-30:])
@@ -598,15 +845,22 @@ class VoiceController(QThread):
                         if tail_peak >= max(base * 1.2, noise_floor * 3.0):
                             snippet = self._quick_transcribe(tail)
                             # Ab hier zaehlt der INHALT: ein "Stopp" (auch
-                            # als einzelnes Wort) bricht ab; alles andere nur,
-                            # wenn es klar Sprache ist und nicht Jarvis' eigener
-                            # vorgelesener Satz.
+                            # als einzelnes Wort) bricht ab; freie Zwischenrede
+                            # nur, wenn sie klar an Jarvis gerichtet ist
+                            # (Stop-Befehl oder Wake-Word). Beliebige
+                            # Hintergrundsprache (YouTube/Musik/TV) darf keine
+                            # laufende Antwort abbrechen.
+                            # Sprache muss deutlich ueber dem eigenen Echo
+                            # liegen. Sonst unterbricht sich Jarvis mit seiner
+                            # eigenen Stimme (Log: "Ich nutze gerade die
+                            # Schreibung.", "Untertitelung des ZDF, 2020").
                             strong = tail_peak >= max(base * 2.0,
-                                                      noise_floor * 4.0)
+                                                      noise_floor * 4.0,
+                                                      echo_level * 1.6)
                             echo_like = bool(
                                 snippet and self._spoken_text
                                 and speech_overlap(
-                                    snippet, self._spoken_text) >= 0.8)
+                                    snippet, self._spoken_text) >= 0.55)
                             if snippet and not echo_like:
                                 if looks_like_spoken_stop(
                                         snippet, allow_single=strong):
@@ -622,13 +876,24 @@ class VoiceController(QThread):
                                     and speech_overlap(
                                         snippet,
                                         self._last_question_text) >= 0.6)
-                                if (strong and not question_like
+                                directed = is_directed_barge_in(snippet, wake_word)
+                                if (strong and directed and not question_like
                                         and len(words) >= 2):
                                     log.info(
-                                        "Barge-In: Zwischenrede erkannt: %s",
-                                        snippet[:70])
+                                        "Barge-In: Zwischenrede erkannt: %s "
+                                        "(rms %.3f, echo %.3f, raum %.3f)",
+                                        snippet[:70], rms, echo_max,
+                                        noise_floor)
                                     interrupted = True
                                     break
+                                if (strong and not directed and not question_like
+                                        and len(words) >= 2
+                                        and snippet.strip() != last_ignored_snippet):
+                                    last_ignored_snippet = snippet.strip()
+                                    log.info(
+                                        "Barge-In: Hintergrundrede ignoriert "
+                                        "(kein Wake-/Stop-Befehl): %s",
+                                        snippet[:70])
 
                 # Direkt nach dem Start ist noch kein frisches Audio da:
                 # ein Treffer waere hier fast immer ein Rest der Frage.
@@ -638,8 +903,8 @@ class VoiceController(QThread):
                     interrupted = True
                     break
                 if loud_frames >= BARGE_IN_FRAMES:
-                    log.info("Barge-In: Sprach-Burst (rms %.3f > echo_max %.3f)",
-                             rms, echo_max)
+                    log.info("Barge-In: Sprach-Burst (rms %.3f > echo_max "
+                             "%.3f, raum %.3f)", rms, echo_max, noise_floor)
                     interrupted = True
                     break
 
@@ -682,6 +947,16 @@ class VoiceController(QThread):
             language = getattr(self._settings, "stt_language", "de")
             return self._transcriber.transcribe(
                 audio, language=language, quick=True) or ""
+        except TranscriberError as exc:
+            # Fehlt das lokale Whisper-Modell, lief das vorher alle 0,7 s in
+            # einen Traceback. Einmal warnen, danach still ohne Verifikation
+            # weiterarbeiten (die Pegel-Erkennung greift weiterhin).
+            if not getattr(self, "_quick_stt_warned", False):
+                self._quick_stt_warned = True
+                log.warning(
+                    "Barge-In-Schnelltranskription nicht verfuegbar (%s) - "
+                    "Unterbrechung laeuft nur ueber den Pegel", exc)
+            return ""
         except Exception:
             log.exception("Barge-In-Schnelltranskription fehlgeschlagen")
             return ""
@@ -695,7 +970,10 @@ class VoiceController(QThread):
         """
         frames = [f for f in pre_frames if f.size]
         silence = 0.0
-        deadline = time.monotonic() + 4.0
+        # 4 s waren zu knapp: mitten im Nachsatz war die Aufnahme zu Ende und
+        # nur der Anfang wurde als Befehl ausgefuehrt. Ende jetzt wie ueberall
+        # ueber die Ruhezeit, 20 s als Notbremse.
+        deadline = time.monotonic() + 20.0
         echo_max = 0.02
         while self._enabled and time.monotonic() < deadline:
             frame = gate.read_frame(0.05) if gate is not None else None
@@ -770,11 +1048,450 @@ class VoiceController(QThread):
             return strip_wake_word(text, wake_word).strip()
         return text
 
+    # ------------------------------------------------------------------
+    # Gespraechsmodus wie beim Handy-Anruf
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _pcm_rms(frame) -> float:
+        if frame is None or np.size(frame) == 0:
+            return 0.0
+        data = np.asarray(frame, dtype=np.float32) / 32768.0
+        return float(np.sqrt(np.mean(data * data)) + 1e-9)
+
+    @staticmethod
+    def _condition_call_audio(frames) -> np.ndarray:
+        if not frames:
+            return np.zeros(0, dtype=np.float32)
+        data = np.concatenate([
+            np.asarray(f, dtype=np.float32) / 32768.0 for f in frames
+        ])
+        return _condition_audio(data.astype(np.float32))
+
+    @staticmethod
+    def _is_hangup_command(text: str) -> bool:
+        """"Auflegen" beendet den Gespraechsmodus (wie am Handy)."""
+        try:
+            from jarvis.bridge.voice_call import VoiceCallSession
+
+            return bool(VoiceCallSession._is_hangup_phrase(text))
+        except Exception:
+            norm = normalize_for_wake(text or "")
+            return bool(re.search(
+                r"\b(auflegen|leg auf|lege auf|gesprach beenden|"
+                r"gesprach|anruf beenden|beende den anruf|beende das gesprach)\b",
+                norm))
+
+    def _call_text_is_barge(self, snippet: str, peak: float, noise: float) -> bool:
+        """Darf dieser Zwischenruf die Antwort sofort stoppen?"""
+        snippet = (snippet or "").strip()
+        if not snippet:
+            return False
+        # Eigenes TTS-Echo und Nachhall der eigenen Frage nie als Unterbrechung.
+        if self._spoken_text and speech_overlap(snippet, self._spoken_text) >= 0.55:
+            return False
+        if (self._last_question_text
+                and speech_overlap(snippet, self._last_question_text) >= 0.75):
+            return False
+        words = normalize_for_wake(snippet).split()
+        if not words:
+            return False
+        if len(words) <= 10 and any(w in CALL_BARGE_WORDS for w in words):
+            return peak >= max(CALL_SPEECH_FLOOR, noise * 1.5)
+        if len(words) >= 2:
+            return peak >= max(CALL_SPEECH_FLOOR * 1.25, noise * 1.9)
+        return False
+
+    def _capture_call_utterance(self, gate, max_wait=None):
+        """Eine Aussage im Gespraechsmodus aufnehmen (VAD wie am Handy)."""
+        self.state_changed.emit("listening")
+        pre = deque(maxlen=CALL_PRE_ROLL_FRAMES)
+        utter = []
+        speaking = False
+        speech_frames = 0
+        smooth = 0.0
+        peak = 0.0
+        silence = 0.0
+        noise = min(max(float(getattr(self, "_call_noise", 0.012) or 0.012),
+                        0.003), 0.10)
+        # Gleitende Rauschschaetzung (25. Perzentil der letzten ~2 s).
+        recent = deque([noise] * 10, maxlen=24)
+        started = time.monotonic()
+        frame_dur = 0.08
+        while self._enabled:
+            now = time.monotonic()
+            if max_wait is not None and not speaking and now - started >= max_wait:
+                self.last_capture_end_reason = "keine Sprache"
+                return ("timeout", None)
+            raw = gate.read_frame(0.08)
+            if raw is None:
+                continue
+            frame = np.asarray(raw, dtype=np.int16)
+            if frame.size == 0:
+                continue
+            rms = self._pcm_rms(frame)
+            smooth = rms if smooth <= 0 else (0.55 * smooth + 0.45 * rms)
+            if not speaking:
+                recent.append(rms)
+                noise = min(max(float(np.percentile(recent, 25)), 0.003), 0.10)
+                self._call_noise = noise
+                # Deutlich ueber dem Raum-Grundrauschen; ganz leise Geraeusche
+                # (Luefter, Tastatur, leise Musik) loesen nichts aus.
+                thresh = max(CALL_SPEECH_FLOOR, noise * 1.75)
+                pre.append(frame)
+                if smooth >= thresh:
+                    speech_frames += 1
+                else:
+                    speech_frames = 0
+                if speech_frames >= 2:
+                    speaking = True
+                    utter = list(pre)
+                    peak = smooth
+                    silence = 0.0
+                    speech_frames = 0
+                continue
+            utter.append(frame)
+            peak = max(smooth, peak * 0.96)
+            if smooth < noise:
+                noise = 0.7 * noise + 0.3 * smooth
+            duration = len(utter) * frame_dur
+            # Ende auch bei gleichmaessigem Hintergrund (Musik/TV): relativ
+            # zur eigenen Stimme UND zum Grundrauschen.
+            # Schwelle nie unter das Grundrauschen legen: vorher fiel
+            # end_level bei gleichmaessigem Hintergrund unter den
+            # Rauschpegel, die Stille-Erkennung griff nie und jede Aufnahme
+            # lief bis zum 15-s-Limit. noise*1.25 liegt immer ueber dem
+            # Ruhepegel; peak*0.40 beendet laute Sprache zuegig.
+            end_level = max(0.010, noise * 1.25, peak * 0.40)
+            self.level_updated.emit(max(0.0, smooth))
+            if smooth >= end_level:
+                silence = 0.0
+            else:
+                silence += frame_dur
+            if (duration >= CALL_MAX_UTTERANCE_S
+                    or (silence >= CALL_SILENCE_S
+                        and duration >= CALL_MIN_UTTERANCE_S)):
+                audio = self._condition_call_audio(utter)
+                self.last_capture_end_reason = (
+                    "Limit" if duration >= CALL_MAX_UTTERANCE_S
+                    and silence < CALL_SILENCE_S else "Ruhe")
+                log.info(
+                    "Aufnahme (Gespr\u00e4ch): %.1f s Audio | Ende=%s | Rauschen=%.3f",
+                    duration, self.last_capture_end_reason, noise)
+                if audio is not None and audio.size:
+                    return ("ok", audio)
+                return ("timeout", None)
+        return ("abort", None)
+
+    def _wait_answer_with_barge(self, gate):
+        """Wartet auf das Antwort-Ende und erkennt Zwischenreden sofort.
+
+        Rueckgabe: ("done", None) | ("interrupted", audio) |
+                   ("utterance", audio) | ("abort", None).
+        "utterance" bedeutet: die Antwort war fertig und der Nutzer hat
+        gleich weitergesprochen - der Text wird direkt als naechster Befehl
+        verarbeitet (wie ein fortlaufendes Gespraech am Handy).
+        """
+        if gate is not None:
+            gate.clear_queue()
+            try:
+                gate.score_frame(None)
+            except Exception:
+                pass
+        started = time.monotonic()
+        pre = deque(maxlen=CALL_PRE_ROLL_FRAMES)
+        utter = []
+        speaking = False
+        speech_frames = 0
+        smooth = 0.0
+        peak = 0.0
+        silence = 0.0
+        noise = min(max(float(getattr(self, "_call_noise", 0.012) or 0.012),
+                        0.003), 0.10)
+        validated = False
+        cut = 0
+        last_check = 0.0
+        frame_dur = 0.08
+        echo_level = 0.0
+        echo_ref = 0.0
+        started_in_think = False
+        listening_emitted = False
+
+        def _announce_listening():
+            """Oberflaeche sofort auf 'hoert zu' schalten (nicht 'Bereit')."""
+            nonlocal listening_emitted
+            if not listening_emitted and self._enabled:
+                listening_emitted = True
+                self.state_changed.emit("listening")
+
+        def _finish_candidate(as_interrupt: bool, trim: bool = False):
+            frames = utter[cut:] if (validated and cut) else utter
+            if trim and len(frames) > 22:
+                frames = frames[-22:]
+            audio = self._condition_call_audio(frames)
+            if audio is None or not audio.size:
+                return ("done", None)
+            return ("interrupted" if as_interrupt else "utterance", audio)
+
+        while self._enabled:
+            now = time.monotonic()
+            if now - started > ANSWER_DONE_TIMEOUT_SECONDS:
+                log.warning("Antwort-Wartezeit ueberschritten - gebe frei.")
+                return ("done", None)
+            if self.answer_done_event.is_set() and not speaking:
+                return ("done", None)
+            raw = gate.read_frame(0.08) if gate is not None else None
+            if raw is None:
+                continue
+            frame = np.asarray(raw, dtype=np.int16)
+            if frame.size == 0:
+                continue
+            rms = self._pcm_rms(frame)
+            smooth = rms if smooth <= 0 else (0.55 * smooth + 0.45 * rms)
+            tts_active = bool(self.output_playing or self.suppress_input)
+            if speaking and not tts_active and self.answer_done_event.is_set():
+                # Antwort ist gerade fertig geworden, waehrend der Nutzer
+                # schon weiterspricht -> Anzeige auf "hoert zu" schalten.
+                _announce_listening()
+            if tts_active:
+                echo_level = max(smooth, echo_level * 0.98)
+            else:
+                echo_level = 0.0
+            if not speaking:
+                if smooth < noise:
+                    noise = 0.7 * noise + 0.3 * smooth
+                elif not tts_active and smooth < max(0.012, noise * 1.5):
+                    noise = min(smooth, noise * 1.04 + 0.0004)
+                self._call_noise = max(0.003, noise)
+                thresh = max(CALL_SPEECH_FLOOR, noise * 1.75)
+                pre.append(frame)
+                if smooth >= thresh:
+                    speech_frames += 1
+                else:
+                    speech_frames = 0
+                if speech_frames >= 2:
+                    speaking = True
+                    utter = list(pre)
+                    peak = smooth
+                    silence = 0.0
+                    speech_frames = 0
+                    validated = False
+                    cut = 0
+                    last_check = 0.0
+                    echo_ref = echo_level
+                    started_in_think = (
+                        not tts_active and not self.answer_done_event.is_set())
+                    if not tts_active and self.answer_done_event.is_set():
+                        # Antwort ist fertig und der Nutzer spricht direkt
+                        # weiter: sofort "hoert zu" zeigen statt "Bereit".
+                        _announce_listening()
+                continue
+
+            utter.append(frame)
+            peak = max(smooth, peak * 0.96)
+            duration = len(utter) * frame_dur
+            # Schwelle nie unter das Grundrauschen legen: vorher fiel
+            # end_level bei gleichmaessigem Hintergrund unter den
+            # Rauschpegel, die Stille-Erkennung griff nie und jede Aufnahme
+            # lief bis zum 15-s-Limit. noise*1.25 liegt immer ueber dem
+            # Ruhepegel; peak*0.40 beendet laute Sprache zuegig.
+            end_level = max(0.010, noise * 1.25, peak * 0.40)
+            if smooth >= end_level:
+                silence = 0.0
+            else:
+                silence += frame_dur
+
+            if not validated:
+                # Nur waehrend laufender TTS-Ausgabe darf freie Zwischenrede
+                # stoppen. In der Denkphase (kein Ton) wuerde sonst jede
+                # Hintergrundsprache die Antwort grundlos abbrechen; dort
+                # zaehlt nur ein klarer Stopp-/Wake-Befehl.
+                if (now - last_check >= CALL_VALIDATE_INTERVAL
+                        and duration >= 0.45):
+                    last_check = now
+                    tail = utter[-22:]
+                    tail_audio = np.concatenate([
+                        np.asarray(f, dtype=np.float32) / 32768.0
+                        for f in tail
+                    ])
+                    tail_peak = _speech_peak(tail_audio)
+                    min_peak = max(CALL_SPEECH_FLOOR, noise * 1.75)
+                    if tts_active:
+                        min_peak = max(min_peak, echo_ref * 1.30)
+                    if tail_peak >= min_peak:
+                        snippet = self._quick_transcribe(tail_audio)
+                        if snippet:
+                            echo_like = bool(
+                                (self._spoken_text
+                                 and speech_overlap(snippet, self._spoken_text) >= 0.55)
+                                or (self._last_question_text
+                                    and speech_overlap(
+                                        snippet, self._last_question_text) >= 0.75))
+                            if echo_like:
+                                # Eigenes Echo: Kandidat verwerfen und auf die
+                                # echte Stimme warten.
+                                speaking = False
+                                utter = []
+                                pre.clear()
+                                smooth = 0.0
+                                peak = 0.0
+                                silence = 0.0
+                                speech_frames = 0
+                                echo_ref = 0.0
+                                continue
+                            wake_word = (getattr(self._settings, "wake_word", "jarvis")
+                                         or "jarvis")
+                            if tts_active:
+                                # Stoppbefehl ODER klare Zwischenrede.
+                                ok = self._call_text_is_barge(
+                                    snippet, tail_peak, noise)
+                            else:
+                                ok = (is_directed_barge_in(snippet, wake_word)
+                                      and self._call_text_is_barge(
+                                          snippet, tail_peak, noise))
+                            if ok:
+                                validated = True
+                                cut = max(0, len(utter) - 14)
+                                self._interrupt_spoken_text = self._spoken_text
+                                log.info(
+                                    "Barge-In (Gespr\u00e4ch): %s (peak %.3f, rauschen %.3f)",
+                                    snippet[:70], tail_peak, noise)
+                                self.interrupt_triggered.emit()
+                                # Ausgabe wird sofort gestoppt - der Nutzer
+                                # spricht weiter, also hoert Jarvis jetzt zu.
+                                _announce_listening()
+
+            if validated:
+                self.level_updated.emit(max(0.0, smooth))
+
+            finished = (duration >= CALL_MAX_UTTERANCE_S
+                        or (silence >= CALL_SILENCE_S
+                            and duration >= CALL_MIN_UTTERANCE_S))
+            if finished:
+                if validated:
+                    return _finish_candidate(True)
+                if self.answer_done_event.is_set():
+                    # Sprache, die schon waehrend der Denkphase lief, war
+                    # Hintergrund (TV/Musik/Andere) - nicht als naechsten
+                    # Befehl uebernehmen, sonst bricht Jarvis grundlos ab.
+                    if started_in_think and not validated:
+                        return ("done", None)
+                    # Antwort ist vorbei und der Nutzer spricht weiter:
+                    # Inhalt pruefen (kein Echo/Rauschen) und als naechsten
+                    # Befehl verwenden.
+                    tail = utter[-22:]
+                    tail_audio = np.concatenate([
+                        np.asarray(f, dtype=np.float32) / 32768.0
+                        for f in tail
+                    ])
+                    tail_peak = _speech_peak(tail_audio)
+                    snippet = (self._quick_transcribe(tail_audio)
+                               if tail_peak >= max(CALL_SPEECH_FLOOR, noise * 1.6) else "")
+                    if snippet and self._call_text_is_barge(
+                            snippet, tail_peak, noise):
+                        return _finish_candidate(False, trim=True)
+                    return ("done", None)
+                # Kandidat war nur Echo/Rauschen waehrend der Antwort.
+                speaking = False
+                utter = []
+                pre.clear()
+                smooth = 0.0
+                peak = 0.0
+                silence = 0.0
+                speech_frames = 0
+                validated = False
+                cut = 0
+                echo_ref = 0.0
+        return ("abort", None)
+
+    def _run_call_session(self, gate, manual_once: bool = False,
+                          wake_verify=None) -> None:
+        """Dialog auf dem offenen Gate-Stream (wie Handy, aber mit Pause).
+
+        Auf dem PC kehrt Jarvis nach einer kurzen Nachfrage-Pause wieder in
+        den Hotword-Standby zurueck. So hoert er nicht endlos mit und schickt
+        nicht jedes leise Hintergrundgeraesch an das Modell.
+        """
+        log.info("Gespraechsmodus aktiv (wie Handy-Anruf)")
+        try:
+            ambient = float(gate.ambient_rms())
+        except Exception:
+            ambient = 0.0
+        self._call_noise = min(max(ambient if ambient > 0 else 0.012,
+                                   0.004), 0.08)
+        # WICHTIG: gate.clear_queue() NICHT aufrufen. Direkt nach "Hey Jarvis"
+        # gesprochene Befehle stecken schon in der Warteschlange und gingen
+        # sonst verloren (erste Reden wurde nicht beantwortet).
+        pending_audio = None
+        first_round = True
+        verify_checked = False
+        while self._enabled:
+            if pending_audio is None:
+                wait_s = (CALL_FIRST_WAIT_S if first_round
+                          else CALL_FOLLOWUP_WAIT_S)
+                status, audio = self._capture_call_utterance(
+                    gate, max_wait=wait_s)
+                if not self._enabled or status == "abort":
+                    return
+                if status == "timeout":
+                    if manual_once:
+                        log.info("Einzelaufnahme beendet (keine Sprache)")
+                    else:
+                        log.info("Keine Sprache mehr - zurueck in Hotword-Standby")
+                    return
+                if status != "ok" or audio is None:
+                    if manual_once or not first_round:
+                        return
+                    continue
+            else:
+                audio = pending_audio
+                pending_audio = None
+            text = self._transcribe(audio)
+            if not self._enabled:
+                return
+            if not text:
+                log.info("Leere Erkennung - zurueck in Hotword-Standby")
+                return
+            if _is_quiet_stop(text, audio):
+                if manual_once or not first_round:
+                    return
+                continue
+            command = self._strip_wake_from_command(text)
+            if not command:
+                if first_round:
+                    continue
+                return
+            if wake_verify is not None and not verify_checked and not manual_once:
+                verify_checked = True
+                event, result = wake_verify
+                if not event.wait(timeout=0.8):
+                    log.info("Wake-Pruefung dauert laenger - Befehl wird angenommen")
+                elif not result.get("ok", True):
+                    log.info("Wake-Pruefung: kein 'Jarvis' erkannt - Befehl verworfen")
+                    self.state_changed.emit("standby")
+                    return
+            if self._is_hangup_command(command):
+                log.info("Gespraech beendet durch: %s", command[:60])
+                self.info_message.emit("\U0001f4f4 Gespr\u00e4ch beendet.")
+                self.state_changed.emit("standby")
+                return
+            self._last_question_text = command
+            self.answer_done_event.clear()
+            self.transcript_ready.emit(command)
+            self.state_changed.emit("thinking")
+            mode, tail = self._wait_answer_with_barge(gate)
+            if not self._enabled or mode == "abort":
+                return
+            first_round = False
+            if manual_once:
+                log.info("Einzelaufnahme beendet")
+                return
+            if tail is not None:
+                pending_audio = tail
+
     def _run_classic(self) -> None:
         """Dauermodus: jedes Mikrofon-Ereignis wird transkribiert und geprueft."""
         log.info("Sprachsteuerung im Dauermodus (ohne Wake-Word)")
-        log.info("Sprachsteuerung gestartet (Modus: %s, Wake-Word: %s)",
-                 "einmalig" if self._once_mode else "dauerhaft",
+        log.info("Sprachsteuerung gestartet (Wake-Word: %s)",
                  getattr(self._settings, "wake_word_enabled", True))
         self._armed = False
         try:
@@ -791,8 +1508,6 @@ class VoiceController(QThread):
                     command = self._handle_transcript(text)
                     if command:
                         self.transcript_ready.emit(command)
-                if self._once_mode:
-                    break
         except MicUnavailableError as exc:
             if self._enabled:
                 self.error_occurred.emit(str(exc))
@@ -813,7 +1528,7 @@ class VoiceController(QThread):
     def _handle_transcript(self, text: str) -> str | None:
         """Wendet Wake-Word-Regeln an. Gibt den Befehl oder None zurueck."""
         wake_enabled = bool(getattr(self._settings, "wake_word_enabled", True))
-        if self._once_mode or not wake_enabled:
+        if not wake_enabled:
             # Dauermodus: alles ist ein Befehl. Ein eventuell mitgesprochenes
             # "Hey Jarvis" wird trotzdem entfernt.
             return self._strip_wake_from_command(text)
@@ -837,53 +1552,90 @@ class VoiceController(QThread):
         return text
 
     # ------------------------------------------------------------------
-    def _capture_command(self, gate):
+    def _capture_command(self, gate, followup: bool = False,
+                         hard_limit: Optional[float] = None):
         """Nimmt den Befehl auf - bevorzugt direkt aus dem Gate-Audiostream.
 
         Das Gate hoert bereits auf genau dem Mikrofon, das das Wake-Word
         erkannt hat. Ein zweiter Stream auf demselben Geraet (WDM-KS) liefert
         oft nur Stille, deshalb wird hier derselbe Audiostream weiterbenutzt.
+
+        ``followup=True`` gilt fuer die Zeit nach einer Antwort: dort ist die
+        Aufnahme auf das 6-s-Fenster plus Nachlauf begrenzt, damit Jarvis
+        danach zuverlaessig in den Hotword-Standby zurueckkehrt.
         """
+        # Die Aufnahme ist jetzt offen: ein Force-Trigger von vorher wuerde
+        # sonst nach dieser Runde eine zweite, ungewollte Aufnahme starten.
+        self._manual_listen.clear()
+        limit = (FOLLOWUP_WINDOW_SECONDS + self._pause_tolerance()
+                 if followup else None)
         if getattr(gate, "has_stream", lambda: False)():
-            return self._capture_from_gate(gate, FOLLOWUP_WINDOW_SECONDS)
+            return self._capture_from_gate(
+                gate, FOLLOWUP_WINDOW_SECONDS, max_seconds=limit,
+                hard_limit=hard_limit)
         gate.pause()
         try:
-            return self._safe_capture(FOLLOWUP_WINDOW_SECONDS)
+            return self._safe_capture(limit or FOLLOWUP_WINDOW_SECONDS)
         finally:
             if self._enabled:
                 gate.resume()
 
-    def _capture_from_gate(self, gate, speech_window: Optional[float] = None):
+    def _capture_from_gate(self, gate, speech_window: Optional[float] = None,
+                           max_seconds: Optional[float] = None,
+                           hard_limit: Optional[float] = None):
         """VAD-Aufnahme auf den 16-kHz-Frames des Wake-Gates."""
         frames = []
         had_voice = False
+        # Pegel des Vorlaufs = Raumrauschen VOR der Sprache. Es ist die
+        # verlaesslichste Rauschschaetzung, die es gibt.
+        pre_levels: "list[float]" = []
         # Vorlauf: bereits gepufferte Frames enthalten den Befehlsbeginn.
-        while len(frames) < 12:
+        # 24 statt 12 Frames (~1,9 s), damit Sprache waehrend der Wake-Pruefung
+        # oder des Bestaetigungstons nicht am Anfang verloren geht.
+        while len(frames) < 24:
             frame = gate.read_frame(timeout=0.02)
             if frame is None:
                 break
             frames.append(frame)
             pre_rms = float(np.sqrt(np.mean(
                 (frame.astype(np.float32) / 32768.0) ** 2)))
-            if pre_rms > 0.002:
-                had_voice = True
+            pre_levels.append(pre_rms)
+        # Der Vorlauf zaehlt NICHT als Sprache: bei lautem Raum liegt er immer
+        # ueber 0,002, und Jarvis transkribierte dann nur Raumrauschen.
+        # Sprache zaehlt erst ab drei Sprachframes NACH dem Start.
 
         self.state_changed.emit("listening")
+        end_reason = "lauf"
+        self.last_capture_end_reason = ""
         tolerance = self._pause_tolerance()
-        # Vorher 15 s: laengere Aeusserungen (Vortrag, Gesang, Liedtexte) wurden
-        # mitten im Satz abgeschnitten - Jarvis hoerte nur den Anfang. Jetzt
-        # 2 Minuten; beendet wird weiterhin nach der Ruhezeit.
-        max_seconds = 120.0
+        # Zeitfenster: beim Follow-up 6 s, sonst die Notbremse. Innerhalb des
+        # Fensters wird gewartet, bis Sprache beginnt; danach entscheiden die
+        # Ruhe-Regeln unten.
+        max_seconds = float(max_seconds) if max_seconds else 120.0
         started = time.monotonic()
+        spoken = False
+        speech_frames = 0
         last_voice = started
-        # Selbstregelnde Sprachschwelle. Frueher galt das MINIMUM der
-        # letzten ~3 s als Grundrauschen; ein einzelnes zufaellig stilles
-        # Frame zog die Schwelle unter das Raumrauschen. Dann galt jedes
-        # Luefterrauschen als Sprache, die Aufnahme lief bis zum 20-s-Limit
-        # und Jarvis wirkte, als wuerde er 20 s auf Stille warten.
-        # Jetzt: 25%-Perzentil als Rauschen, absoluter Boden und - sobald
-        # Sprache erkannt wurde - eine Schwelle relativ zum Sprachpegel.
-        recent: "deque[float]" = deque(maxlen=40)
+        # Letzte Stelle mit KLARER Sprache (ueber der Anzeige-Schwelle).
+        # Damit endet die Aufnahme auch bei gleichmaessigem Hintergrund.
+        last_speech = started
+        # Sprachspitze der letzten Sekunden (klingt langsam ab) und Beginn der
+        # aktuellen Pause darunter. Damit endet die Aufnahme auch in einem
+        # lauten Raum: sobald der Pegel klar unter die eigene Stimme faellt.
+        peak_level = 0.0
+        pause_since = 0.0
+        # Rauschpegel aus dem Vorlauf (25. Perzentil). Frames ueber 0,05
+        # ausschliessen: sonst landet der laute Bestaetigungston ("Ja?") in
+        # der Schaetzung und echte Sprache faellt unter die Schwelle. Im
+        # Betrieb faellt der Wert sofort auf leisere Stellen, steigt nur
+        # langsam (0,2 % pro Frame).
+        pre_quiet = [v for v in pre_levels if 0.0 < v <= 0.05]
+        if pre_quiet:
+            noise_ref = float(np.percentile(pre_quiet, 25))
+        elif pre_levels:
+            noise_ref = min(pre_levels)
+        else:
+            noise_ref = 0.0
         speech_level = 0.0
 
         while self._enabled:
@@ -893,26 +1645,110 @@ class VoiceController(QThread):
                 frames.append(frame)
                 rms = float(np.sqrt(np.mean(
                     (frame.astype(np.float32) / 32768.0) ** 2)))
-                recent.append(rms)
-                ordered = sorted(recent)
-                noise = (ordered[len(ordered) // 4]
-                         if len(ordered) >= 8 else 0.0008)
-                threshold = max(0.0015, noise * 2.0)
+                if noise_ref <= 0.0 or rms < noise_ref:
+                    noise_ref = rms            # leiser -> sofort uebernehmen
+                else:
+                    noise_ref = min(noise_ref * 1.002, rms)   # langsam nach oben
+                noise = noise_ref
+                # Spitzenpegel zuruecknehmen (Halbwertszeit rund 1,4 s): ein
+                # einzelner lauter Ton (Husten, Tuer, Stuhlschrammen) darf die
+                # Schwelle nicht hoch halten und leise Sprache danach als
+                # Pause werten.
+                speech_level = max(rms, speech_level * 0.94)
+                # Schwelle fuer "hier spricht jemand" (Anzeige, Sprachbeginn).
+                speech_thresh = max(0.0015, noise * 2.0)
                 if speech_level > 0.0:
-                    # Nach dem ersten Sprachframe muss der Pegel deutlich
-                    # unter das erreichte Sprachniveau fallen. Damit endet
-                    # die Aufnahme auch bei gleichmaessigem Raumrauschen.
-                    threshold = max(threshold, speech_level * 0.2)
-                self._level = min(1.0, rms / max(threshold * 6.0, 0.0008))
-                self.level_updated.emit(rms)
-                if rms > threshold:
+                    # Schwelle nie unter das Grundrauschen legen - sonst gilt
+                    # Dauer-Hintergrund (Discord, Musik) als Sprache und die
+                    # Aufnahme endet nie. Der Boden bleibt aber unter der
+                    # halben Stimme, damit gleichmaessige Rede zaehlt.
+                    floor = max(0.0015, noise * 1.5)
+                    ceiling = max(speech_level * 0.35, floor)
+                    speech_thresh = max(floor, min(
+                        max(speech_thresh, speech_level * 0.15), ceiling))
+                    # Ruhe: nie unter dem gemessenen Raumrauschen. Vorher
+                    # konnte min(noise*1.35, speech*0.22) unter dem Rauschen
+                    # liegen - die Aufnahme lief dann bei Dauerrauschen bis
+                    # zum Limit und "Hey, Job." wurde als Befehl gesendet.
+                    quiet_thresh = max(0.0012, noise * 1.35,
+                                       speech_level * 0.22)
+                else:
+                    quiet_thresh = max(0.0012, noise * 1.35)
+                speaking = rms > speech_thresh
+                # Anzeige: nur echte Sprache bewegt den Kern. Raumrauschen
+                # und ferne Stimmen lassen ihn jetzt ruhig.
+                self.level_updated.emit(rms if speaking else 0.0)
+                self._level = (min(1.0, rms / max(speech_thresh * 4.0, 0.0008))
+                               if speaking else 0.0)
+                if rms > quiet_thresh:
                     last_voice = now
-                    had_voice = True
-                    speech_level = max(speech_level, rms)
+                if speaking:
+                    speech_frames += 1
+                    spoken = True
+                    # Erst ab drei Sprachframes (~240 ms) gilt die Aufnahme
+                    # als echte Aeusserung, nicht als einzelner Knall.
+                    had_voice = speech_frames >= 3
+                    last_speech = now
+                # Sprachspitze nachfuehren und Pausen darunter messen. Auch
+                # wenn der Pegel als Sprache gilt: bei Dauerrauschen (Musik,
+                # Luefter) ist der Abfall unter die eigene Spitze das einzige
+                # verlaessliche Ende.
+                peak_level = max(rms, peak_level * 0.985)
+                if (peak_level > 0.010 and rms < peak_level * 0.55):
+                    if pause_since == 0.0:
+                        pause_since = now
+                else:
+                    pause_since = 0.0
+            # Follow-up-Fenster abgelaufen, ohne dass wirklich gesprochen
+            # wurde: zurueck in den Hotword-Standby. Ohne diese Grenze zog
+            # leises Raumrauschen die Aufnahme bis zum 2-Minuten-Limit und
+            # Jarvis beantwortete jedes Gespraech im Raum.
+            # Noch keine Sprache: nur das Zeitfenster darf beenden.
+            if (speech_window and now - started >= float(speech_window)
+                    and not spoken):
+                self.last_capture_end_reason = "keine Sprache"
+                log.info(
+                    "Keine Sprache in %.1f s - zurueck in den Hotword-Standby",
+                    float(speech_window))
+                return ("timeout", None)
+            # Ab hier nur beenden, wenn schon Sprache erkannt wurde. Sonst
+            # endete die Aufnahme 2,6 s nach dem Wake-Word, bevor der Nutzer
+            # ueberhaupt anfing zu sprechen (gemeldet: "bricht einfach ab").
             # Erst stoppen, wenn wirklich Ruhe ist - nie mitten im Satz.
-            if now - last_voice >= tolerance and now - started > 1.0:
+            if spoken and now - last_voice >= tolerance and now - started > 1.0:
+                end_reason = "Ruhe"
                 break
-            if now - started >= max_seconds:
+            # Klar unter die eigene Stimme gefallen: die Aeusserung ist zu Ende.
+            # Das greift auch, wenn im Raum dauerhaft etwas rauscht (Discord,
+            # Musik) und deshalb nie echte Stille kommt.
+            if (spoken and pause_since
+                    and now - pause_since >= max(1.2, tolerance * 0.6)
+                    and now - started > 1.5):
+                end_reason = "Sprachspitze"
+                break
+            # Auch bei Dauer-Hintergrund (Discord, Luefter, Musik) muss die
+            # Aufnahme enden: 4 s ohne eine einzige klare Sprachstelle = Ende.
+            # Ohne diese Grenze lief sie bei gleichmaessigem Rauschen bis zum
+            # Limit - Jarvis "hoerte nicht auf zuzuhoeren".
+            if (spoken and now - last_speech >= max(4.0, tolerance * 1.5)
+                    and now - started > 1.5):
+                end_reason = "Sprache"
+                break
+            if hard_limit is not None and now - started >= float(hard_limit):
+                # Einzelaufnahme hart begrenzen: nie 2 Minuten Raumton an
+                # das Modell schicken, nur weil Hintergrundsprache laeuft.
+                end_reason = "Limit"
+                break
+            # Das Zeitfenster (Follow-up: 6 s + Nachlauf) darf nur beenden,
+            # wenn wirklich Ruhe ist. Vorher brach die Aufnahme bei genau
+            # 8,6 s ab, auch wenn der Nutzer gerade sprach - die halbe Frage
+            # landete dann als Befehl beim LLM.
+            if (now - started >= max_seconds
+                    and (not spoken or now - last_voice >= tolerance)):
+                end_reason = "Fenster"
+                break
+            if now - started >= MAX_UTTERANCE_SECONDS:
+                end_reason = "Limit"
                 break
 
         if not frames or not had_voice:
@@ -924,7 +1760,12 @@ class VoiceController(QThread):
         self.state_changed.emit("transcribing")
         if audio.size < SAMPLE_RATE // 2:
             return ("timeout", None)
-        log.info("Aufnahme (Gate): %.1f s Audio", audio.size / SAMPLE_RATE)
+        if not self._enabled:
+            end_reason = "Abbruch"
+        self.last_capture_end_reason = end_reason
+        log.info(
+            "Aufnahme (Gate): %.1f s Audio | Ende=%s | Sprache=%.3f | Rauschen=%.3f",
+            audio.size / SAMPLE_RATE, end_reason, speech_level, noise_ref)
         return ("ok", audio)
 
     # ------------------------------------------------------------------
@@ -992,7 +1833,9 @@ class VoiceController(QThread):
 
             level = recorder.read_level()
             self._level = min(1.0, level * 8.0)
-            self.level_updated.emit(level)
+            # Nur echte Sprache bewegt die Oberflaeche, nicht das Raumrauschen.
+            self.level_updated.emit(
+                level if (threshold is not None and level > threshold) else 0.0)
             if threshold is None and recorder.level_count >= CALIBRATION_BLOCKS:
                 threshold = max(0.003, recorder.noise_floor() * 2.5)
             if threshold is not None and level > threshold:
@@ -1008,7 +1851,8 @@ class VoiceController(QThread):
                 return ("abort", None)
             level = recorder.read_level()
             self._level = min(1.0, level * 8.0)
-            self.level_updated.emit(level)
+            self.level_updated.emit(
+                level if (threshold is not None and level > threshold) else 0.0)
             if threshold is not None and level > threshold:
                 had_speech = True
                 quiet_seconds = 0.0
@@ -1037,6 +1881,12 @@ class VoiceController(QThread):
                 language=language,
                 on_progress=lambda msg: self.info_message.emit(msg),
             )
+        except TranscriberError as exc:
+            # Ein STT-Ausfall darf die Sprachsteuerung nicht beenden: vorher
+            # starb der ganze Standby-Thread, wenn Gemini kurz nicht
+            # antwortete und kein lokales Whisper-Modell installiert war.
+            log.warning("Transkription fehlgeschlagen (%s) - hoere weiter zu", exc)
+            return ""
         finally:
             self.info_message.emit("")
-        return text
+        return clean_transcript(text, audio=audio, logger=log)

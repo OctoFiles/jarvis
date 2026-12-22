@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#050403">
+<meta name="theme-color" content="#0b0c0e">
 <title>Jarvis</title>
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/plasma.css">
@@ -30,20 +30,47 @@
   <header>
     <div class="conn">
       <span class="status-dot" id="statusDot"></span>
-      <span id="statusText">Verbinde ...</span>
+      <span id="statusText"></span>
     </div>
-    <div class="hero-status" id="heroStatus">STATUS &middot; BEREIT</div>
-    <div class="hero-mic" id="heroMic" title="Mikrofon-Status">MIKRO &middot; PR&Uuml;FE ...</div>
+    <div class="hero-status" id="heroStatus" role="status" aria-live="polite">STATUS &middot; BEREIT</div>
+    <button class="hist-btn" id="histBtn" aria-label="Chatverlauf" title="Chatverlauf">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.75"/><path d="M12 7.5V12l3.1 2"/></svg>
+      <span class="hist-label">Verlauf</span>
+    </button>
     <div class="model-chip">
       <span class="chip-caption">MODELL</span>
       <span class="chip-value model" id="modelName">&ndash;</span>
     </div>
+    <div class="hero-mic" id="heroMic" title="Mikrofon-Status">MIKRO &middot; PR&Uuml;FE ...</div>
   </header>
+
+  <div id="hero" class="on" aria-hidden="true">
+    <svg class="reactor" viewBox="0 0 240 240" fill="none">
+      <circle cx="120" cy="120" r="112" stroke="rgba(126,178,199,.16)" stroke-width="1"/>
+      <g class="spin">
+        <circle cx="120" cy="120" r="100" stroke="rgba(227,165,92,.55)" stroke-width="1"/>
+        <circle cx="120" cy="120" r="100" stroke="rgba(11,12,14,1)" stroke-width="3" stroke-dasharray="2 76"/>
+      </g>
+      <circle cx="120" cy="120" r="88" stroke="rgba(227,165,92,.22)" stroke-width="1" stroke-dasharray="1 5"/>
+      <g class="spin-rev">
+        <circle cx="120" cy="120" r="74" stroke="rgba(126,178,199,.42)" stroke-width="1" stroke-dasharray="26 9 4 9"/>
+      </g>
+      <circle cx="120" cy="120" r="58" stroke="rgba(227,165,92,.18)" stroke-width="1"/>
+      <circle cx="120" cy="120" r="44" stroke="rgba(227,165,92,.78)" stroke-width="1"/>
+      <circle cx="120" cy="120" r="30" stroke="rgba(227,165,92,.26)" stroke-width="1"/>
+      <circle cx="120" cy="120" r="24" fill="rgba(227,165,92,.05)"/>
+      <circle cx="120" cy="120" r="12" fill="rgba(227,165,92,.08)"/>
+      <circle cx="120" cy="120" r="5" stroke="rgba(227,165,92,.9)" stroke-width="1"/>
+      <path d="M120 2v14M120 224v14M2 120h14M224 120h14" stroke="rgba(227,165,92,.32)" stroke-width="1"/>
+    </svg>
+    <p class="hero-kicker">Jarvis</p>
+    <p class="hero-text" id="heroText"></p>
+  </div>
 
   <div id="thoughtBar" class="hidden">
     <div class="thought-head">
       <span class="thought-dot"></span>
-      <span class="thought-title">DENKPROZESS</span>
+      <span class="thought-title">Kurz nachgedacht</span>
       <span class="thought-hint" id="thoughtHint">tippen = anheften</span>
     </div>
     <div id="thoughtText"></div>
@@ -52,24 +79,28 @@
   <div id="chat"></div>
 
   <button id="audioHint" class="hidden" title="Ton aktivieren">
-    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3l4-3.5v12l-4-3.5H4z"/><path d="M15 9a4 4 0 0 1 0 6"/><path d="M17.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3l4-3.5v12l-4-3.5H4z"/><path d="M15 9a4 4 0 0 1 0 6"/><path d="M17.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
     <span>Ton antippen</span>
   </button>
 
   <div id="screenPanel" class="hidden">
     <div class="screen-head">
       <span>PC-Bildschirm</span>
+      <button id="screenAudioBtn" class="head-btn" title="PC-Ton an (tippen = stumm)" aria-label="PC-Ton an oder aus" aria-pressed="true">
+        <svg class="ico ico-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3l4-3.5v12l-4-3.5H4z"/><path d="M15 9a4 4 0 0 1 0 6"/><path d="M17.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+        <svg class="ico ico-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3l4-3.5v12l-4-3.5H4z"/><path d="m15.5 9.5 5 5"/><path d="m20.5 9.5-5 5"/></svg>
+      </button>
       <button id="remoteBtn" class="head-btn" title="Live-Steuerung ein/aus">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 3 6.5 17 2.3-7.2L21 10.5z"/></svg>
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 3 6.5 17 2.3-7.2L21 10.5z"/></svg>
       </button>
       <button id="screenCfg" class="head-btn" title="Stream: Auflösung und FPS">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3"/><path d="M12 18.5v3"/><path d="M2.5 12h3"/><path d="M18.5 12h3"/><path d="m5.2 5.2 2.1 2.1"/><path d="m16.7 16.7 2.1 2.1"/><path d="m18.8 5.2-2.1 2.1"/><path d="m7.3 16.7-2.1 2.1"/></svg>
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3"/><path d="M12 18.5v3"/><path d="M2.5 12h3"/><path d="M18.5 12h3"/><path d="m5.2 5.2 2.1 2.1"/><path d="m16.7 16.7 2.1 2.1"/><path d="m18.8 5.2-2.1 2.1"/><path d="m7.3 16.7-2.1 2.1"/></svg>
       </button>
       <button id="screenBig" class="head-btn" title="Groß anzeigen">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H4v5"/><path d="M15 4h5v5"/><path d="M15 20h5v-5"/><path d="M9 20H4v-5"/></svg>
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H4v5"/><path d="M15 4h5v5"/><path d="M15 20h5v-5"/><path d="M9 20H4v-5"/></svg>
       </button>
       <button id="screenClose" class="head-btn" title="Schließen">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12"/><path d="m18 6-12 12"/></svg>
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6 6 18"/></svg>
       </button>
     </div>
     <div id="screenGrip" title="Nach oben ziehen = groesser, antippen = 2x">
@@ -84,6 +115,8 @@
           <option value="1280">1280 px</option>
           <option value="1600">1600 px</option>
           <option value="1920">1920 px</option>
+          <option value="2560">2560 px</option>
+          <option value="3840">3840 px</option>
         </select>
       </label>
       <label>FPS
@@ -95,11 +128,26 @@
           <option value="30">30</option>
         </select>
       </label>
+      <label>Qualität
+        <select id="screenQual">
+          <option value="20">20</option>
+          <option value="30">30</option>
+          <option value="40">40</option>
+          <option value="50">50</option>
+          <option value="60">60</option>
+          <option value="70">70</option>
+          <option value="80">80</option>
+          <option value="90">90</option>
+          <option value="95">95</option>
+        </select>
+      </label>
       <span id="screenCfgInfo"></span>
     </div>
     <div id="screenWrap">
-      <img id="screenImg" alt="PC-Bildschirm">
+      <img id="screenImg" alt="PC-Bildschirm" class="hidden">
+      <canvas id="screenCanvas" class="hidden" aria-label="PC-Bildschirm"></canvas>
       <video id="screenVideo" autoplay playsinline muted></video>
+      <div id="screenMsg" class="screen-msg hidden"></div>
     </div>
     <div id="remoteBar" class="hidden">
       <button id="rbLeft" title="Linksklick an der Cursor-Position">Links</button>
@@ -129,7 +177,7 @@
     <div class="screen-head">
       <span>Handy-Kamera</span>
       <button id="camClose" class="head-btn" title="Schließen">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12"/><path d="m18 6-12 12"/></svg>
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6 6 18"/></svg>
       </button>
     </div>
     <video id="camPreview" autoplay playsinline muted></video>
@@ -137,44 +185,185 @@
 
   <div id="toolsPanel" class="hidden">
     <label class="photo-btn" for="photoInput" title="Bild senden">
-      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="m4 17 5-5 3.5 3.5L16 12l4 4"/></svg>
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="m4 17 5-5 3.5 3.5L16 12l4 4"/></svg>
     </label>
     <input type="file" id="photoInput" accept="image/*" hidden>
     <button id="audioBtn" class="mic-btn" title="Sprachmemo anhängen">
-      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4"/><path d="M8 7v10"/><path d="M12 4v16"/><path d="M16 8v8"/><path d="M20 10v4"/></svg>
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4"/><path d="M8 7v10"/><path d="M12 4v16"/><path d="M16 8v8"/><path d="M20 10v4"/></svg>
     </button>
     <input type="file" id="audioInput" accept="audio/*" hidden>
     <button id="ttsBtn" class="mic-btn" title="Sprachausgabe an/aus">
-      <svg class="ico ico-sound" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3l4-3.5v12l-4-3.5H4z"/><path d="M15 9a4 4 0 0 1 0 6"/><path d="M17.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
-      <svg class="ico ico-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3l4-3.5v12l-4-3.5H4z"/><path d="m15.5 9.5 5 5"/><path d="m20.5 9.5-5 5"/></svg>
+      <svg class="ico ico-sound" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3l4-3.5v12l-4-3.5H4z"/><path d="M15 9a4 4 0 0 1 0 6"/><path d="M17.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+      <svg class="ico ico-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3l4-3.5v12l-4-3.5H4z"/><path d="m15.5 9.5 5 5"/><path d="m20.5 9.5-5 5"/></svg>
     </button>
     <button id="voiceBtn" class="mic-btn" title="Stimme aendern">
-      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/></svg>
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/></svg>
     </button>
     <button id="screenBtn" class="mic-btn" title="PC-Bildschirm ansehen">
-      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="12.5" rx="2"/><path d="M9 20.5h6"/><path d="M12 16.5v4"/></svg>
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="12.5" rx="2"/><path d="M9 20.5h6"/><path d="M12 16.5v4"/></svg>
     </button>
     <button id="camBtn" class="mic-btn" title="Handy-Kamera an PC senden">
-      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5A2 2 0 0 1 5.5 6.5h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2z"/><path d="m15.5 10.5 5-2.5v8l-5-2.5"/></svg>
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5A2 2 0 0 1 5.5 6.5h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2z"/><path d="m15.5 10.5 5-2.5v8l-5-2.5"/></svg>
+    </button>
+    <button id="locBtn" class="mic-btn" title="Standort ans Jarvis senden" aria-label="Standort ans Jarvis senden">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11z"/><circle cx="12" cy="10" r="2.4"/></svg>
+    </button>
+    <button id="permBtn" class="mic-btn" title="Berechtigungen (Standort, Kamera, Mikrofon)" aria-label="Berechtigungen verwalten">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8.4 7 10 4-1.6 7-5.5 7-10V6z"/><path d="m9 12 2.2 2.2L15.5 10"/></svg>
+    </button>
+    <button id="settingsBtn" class="mic-btn" title="Einstellungen (Rechte und Rückfragen)" aria-label="Einstellungen öffnen">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
+    <button id="callBtn" class="mic-btn" title="Jarvis anrufen (Live-Gespräch)" aria-label="Jarvis anrufen">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5h3.2l1.6 4-2 1.4a12.5 12.5 0 0 0 6.3 6.3l1.4-2 4 1.6v3.2a1.5 1.5 0 0 1-1.6 1.5C10.6 19.8 4.2 13.4 3.5 6.1A1.5 1.5 0 0 1 5 4.5z"/></svg>
     </button>
     <button id="wolBtn" class="mic-btn" title="PC wecken (Wake on LAN)">
-      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v8"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/></svg>
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/><path d="M12 12V7.5"/><path d="m9.5 10 2.5-2.5 2.5 2.5"/></svg>
+    </button>
+  </div>
+
+  <div id="incomingCall" class="hidden" role="dialog" aria-modal="true" aria-label="Eingehender Anruf">
+    <div class="wa-incoming">
+      <div class="wa-incoming-top">Jarvis · eingehender Anruf</div>
+      <div class="wa-avatar-wrap"><div class="wa-avatar">J</div></div>
+      <div class="wa-name">Jarvis</div>
+      <div id="incomingReason" class="wa-reason"></div>
+      <div id="incomingHint" class="wa-hint"></div>
+      <div class="wa-incoming-actions">
+        <div class="wa-action">
+          <button id="incomingDecline" class="wa-round wa-decline" aria-label="Ablehnen">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5h3.2l1.6 4-2 1.4a12.5 12.5 0 0 0 6.3 6.3l1.4-2 4 1.6v3.2a1.5 1.5 0 0 1-1.6 1.5C10.6 19.8 4.2 13.4 3.5 6.1A1.5 1.5 0 0 1 5 4.5z"/></svg>
+          </button>
+          <span>Ablehnen</span>
+        </div>
+        <div class="wa-action">
+          <button id="incomingAccept" class="wa-round wa-accept" aria-label="Annehmen">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5h3.2l1.6 4-2 1.4a12.5 12.5 0 0 0 6.3 6.3l1.4-2 4 1.6v3.2a1.5 1.5 0 0 1-1.6 1.5C10.6 19.8 4.2 13.4 3.5 6.1A1.5 1.5 0 0 1 5 4.5z"/></svg>
+          </button>
+          <span>Annehmen</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="phoneScreenPanel" class="hidden" role="region" aria-label="Handy-Bildschirm">
+    <div class="phone-screen-head">
+      <span class="phone-screen-dot" aria-hidden="true"></span>
+      <span class="phone-screen-title">Handy-Bildschirm</span>
+      <span id="phoneScreenStatus">Live</span>
+      <button id="phoneScreenStop" type="button" aria-label="Handy-Bildschirm-Freigabe beenden">Beenden</button>
+    </div>
+    <div id="phoneScreenWrap">
+      <canvas id="phoneScreenCanvas" class="hidden" aria-label="Handy-Bildschirm"></canvas>
+      <div id="phoneScreenMsg">Warte auf Bild …</div>
+    </div>
+  </div>
+
+  <div id="callPanel" class="hidden" role="dialog" aria-modal="true" aria-label="Anruf mit Jarvis">
+    <div class="wa-call" id="waCall">
+      <video id="callLocalVideo" class="wa-local-video hidden" autoplay playsinline muted></video>
+      <div class="wa-call-shade" aria-hidden="true"></div>
+      <div class="wa-call-top">
+        <button id="callMinBtn" class="wa-top-btn" aria-label="Anruf minimieren" title="Minimieren">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="wa-call-title">
+          <div class="wa-call-name">Jarvis</div>
+          <div id="callTimer" class="wa-call-timer">00:00</div>
+        </div>
+        <button id="callMoreBtn" class="wa-top-btn" aria-label="Gesprächsprotokoll anzeigen" title="Protokoll">
+          <svg class="ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+        </button>
+      </div>
+      <div class="wa-call-stage">
+        <div class="wa-avatar-wrap wa-call-avatar"><div class="wa-avatar">J</div></div>
+        <div id="callState" class="wa-call-state">Verbinde …</div>
+        <div class="wa-lock">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>
+          <span>Direkte Verbindung zu deinem PC</span>
+        </div>
+        <div id="callError" class="call-error hidden"></div>
+      </div>
+      <div id="callLog" class="wa-call-log" aria-live="polite"></div>
+      <div class="wa-controls">
+        <div class="wa-ctrl">
+          <button id="callCamBtn" class="wa-round wa-ctrl-btn" aria-label="Kamera an" title="Kamera an/aus">
+            <svg class="ico ico-cam-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="12.5" height="10" rx="2.5"/><path d="m15.5 10.5 5-3v9l-5-3z"/></svg>
+            <svg class="ico ico-cam-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="12.5" height="10" rx="2.5"/><path d="m15.5 10.5 5-3v9l-5-3z"/><path d="m4 4 16 16"/></svg>
+          </button>
+          <span>Kamera</span>
+        </div>
+        <div class="wa-ctrl">
+          <button id="callSpeakerBtn" class="wa-round wa-ctrl-btn on" aria-label="Lautsprecher" title="Lautsprecher an/aus">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3l4-3.5v12l-4-3.5H4z"/><path d="M15 9a4 4 0 0 1 0 6"/><path d="M17.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+          </button>
+          <span>Lautsprecher</span>
+        </div>
+        <div class="wa-ctrl">
+          <button id="callMute" class="wa-round wa-ctrl-btn on" aria-label="Mikrofon stumm" title="Mikrofon stumm/an">
+            <svg class="ico ico-mic-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/><path d="M12 17v4"/><path d="M8.5 21h7"/></svg>
+            <svg class="ico ico-mic-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/><path d="M12 17v4"/><path d="M8.5 21h7"/><path d="m4 4 16 16"/></svg>
+          </button>
+          <span id="callMuteLabel">Stumm</span>
+        </div>
+        <div class="wa-ctrl">
+          <button id="callFlipBtn" class="wa-round wa-ctrl-btn hidden" aria-label="Kamera wechseln" title="Kamera wechseln">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5h4"/><path d="M20 15v4h-4"/><path d="M5.5 14a7 7 0 0 0 11.5 3"/><path d="M18.5 10A7 7 0 0 0 7 7"/></svg>
+          </button>
+          <span id="callFlipLabel" class="hidden">Drehen</span>
+        </div>
+        <div class="wa-ctrl" id="callScreenWrap">
+          <button id="callScreenBtn" class="wa-round wa-ctrl-btn" aria-label="Handy-Bildschirm teilen" title="Handy-Bildschirm teilen">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10 18.5h4"/><path d="M12 13V7"/><path d="m9.5 9.5 2.5-2.5 2.5 2.5"/></svg>
+          </button>
+          <span id="callScreenLabel">Bildschirm</span>
+        </div>
+        <div class="wa-ctrl">
+          <button id="callHangup" class="wa-round wa-hangup" aria-label="Auflegen" title="Auflegen">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5h3.2l1.6 4-2 1.4a12.5 12.5 0 0 0 6.3 6.3l1.4-2 4 1.6v3.2a1.5 1.5 0 0 1-1.6 1.5C10.6 19.8 4.2 13.4 3.5 6.1A1.5 1.5 0 0 1 5 4.5z"/></svg>
+          </button>
+          <span>Auflegen</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="callMiniBar" class="hidden" role="status" aria-label="Laufender Anruf">
+    <button id="callMiniMute" class="wa-mini-btn" aria-label="Mikrofon stumm">
+      <svg class="ico ico-mic-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/><path d="M12 17v4"/><path d="M8.5 21h7"/></svg>
+      <svg class="ico ico-mic-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/><path d="M12 17v4"/><path d="M8.5 21h7"/><path d="m4 4 16 16"/></svg>
+    </button>
+    <button id="callMiniRestore" class="wa-mini-main"><span class="wa-mini-dot" id="callMiniDot"></span><span id="callMiniText">Jarvis · 00:00</span></button>
+    <button id="callMiniHangup" class="wa-mini-end" aria-label="Auflegen">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5h3.2l1.6 4-2 1.4a12.5 12.5 0 0 0 6.3 6.3l1.4-2 4 1.6v3.2a1.5 1.5 0 0 1-1.6 1.5C10.6 19.8 4.2 13.4 3.5 6.1A1.5 1.5 0 0 1 5 4.5z"/></svg>
     </button>
   </div>
 
   <div id="voicePanel" class="hidden">
     <div class="voice-card">
       <h2>Stimme von Jarvis</h2>
+      <label>Klang-Preset</label>
+      <select id="vPreset">
+        <option value="jarvis">Jarvis – warm &amp; tief</option>
+        <option value="neutral">Klar &amp; neutral</option>
+        <option value="soft">Sanft &amp; ruhig</option>
+        <option value="deep">Tief &amp; dunkel</option>
+        <option value="fast">Schnell &amp; direkt</option>
+        <option value="custom">Eigene Werte</option>
+      </select>
       <label>Sprach-Engine</label>
       <select id="vEngine">
-        <option value="edge">Edge TTS - natuerlich (Internet)</option>
-        <option value="piper">Piper - lokale neuronale Stimme</option>
-        <option value="sapi">Windows (SAPI) - klassisch</option>
+        <option value="edge">Edge TTS – natürlich (Internet)</option>
+        <option value="piper">Piper – lokale neuronale Stimme</option>
+        <option value="kokoro">Kokoro – lokal (deutsch)</option>
+        <option value="sapi">Windows (SAPI) – klassisch</option>
       </select>
       <label id="vEdgeLabel">Edge-Stimme</label>
       <select id="vEdge"></select>
       <label id="vPiperLabel">Piper-Stimme (lokal)</label>
       <select id="vPiper"></select>
+      <label id="vKokoroLabel">Kokoro-Stimme (lokal)</label>
+      <select id="vKokoro"></select>
       <label>Tonhöhe <span id="vPitchVal">0</span></label>
       <input type="range" id="vPitch" min="-6" max="6" step="1" value="0">
       <label>Tempo <span id="vRateVal">185</span></label>
@@ -188,6 +377,211 @@
         <button id="vClose">Schliessen</button>
       </div>
       <p id="vInfo" class="err"></p>
+    </div>
+  </div>
+
+  <div id="permPanel" class="hidden" role="dialog" aria-modal="true" aria-label="Berechtigungen">
+    <div class="perm-card">
+      <div class="perm-head">
+        <span>Berechtigungen</span>
+        <button id="permClose" aria-label="Schließen">&times;</button>
+      </div>
+      <p id="permHint" class="perm-hint">Hier siehst du, ob Jarvis Standort, Kamera, Mikrofon und Benachrichtigungen nutzen darf.</p>
+      <div class="perm-list">
+        <div class="perm-row" data-perm="location">
+          <div class="perm-ico" aria-hidden="true">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11z"/><circle cx="12" cy="10" r="2.4"/></svg>
+          </div>
+          <div class="perm-text"><strong>Standort</strong><small>Für „Wo bin ich?“ und Karten</small></div>
+          <span class="perm-badge" id="permBadge-location">–</span>
+          <button type="button" class="perm-ask" data-perm-request="location">Erlauben</button>
+        </div>
+        <div class="perm-row" data-perm="camera">
+          <div class="perm-ico" aria-hidden="true">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="12.5" height="10" rx="2.5"/><path d="m15.5 10.5 5-3v9l-5-3z"/></svg>
+          </div>
+          <div class="perm-text"><strong>Kamera</strong><small>Für Foto, Videoanruf und Handy-Kamera</small></div>
+          <span class="perm-badge" id="permBadge-camera">–</span>
+          <button type="button" class="perm-ask" data-perm-request="camera">Erlauben</button>
+        </div>
+        <div class="perm-row" data-perm="microphone">
+          <div class="perm-ico" aria-hidden="true">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/><path d="M12 17v4"/><path d="M8.5 21h7"/></svg>
+          </div>
+          <div class="perm-text"><strong>Mikrofon</strong><small>Für Sprachnachrichten und Anrufe</small></div>
+          <span class="perm-badge" id="permBadge-microphone">–</span>
+          <button type="button" class="perm-ask" data-perm-request="microphone">Erlauben</button>
+        </div>
+        <div class="perm-row" data-perm="notifications">
+          <div class="perm-ico" aria-hidden="true">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>
+          </div>
+          <div class="perm-text"><strong>Benachrichtigungen</strong><small>Für eingehende Anrufe und Hinweise</small></div>
+          <span class="perm-badge" id="permBadge-notifications">–</span>
+          <button type="button" class="perm-ask" data-perm-request="notifications">Erlauben</button>
+        </div>
+      </div>
+      <div class="perm-actions">
+        <button type="button" id="permAllowAll" class="perm-primary">Alle erlauben</button>
+        <button type="button" id="permOpenSettings" class="perm-secondary">Android-Einstellungen öffnen</button>
+      </div>
+      <p id="permNote" class="perm-note"></p>
+    </div>
+  </div>
+
+  <div id="settingsPanel" class="hidden" role="dialog" aria-modal="true" aria-label="Einstellungen">
+    <div class="perm-card">
+      <div class="perm-head">
+        <span>Einstellungen</span>
+        <button id="settingsClose" aria-label="Schließen">&times;</button>
+      </div>
+      <p class="perm-hint">Rechte und Rückfragen für Jarvis. Weitere Einstellungen (Modell, Stimme, Mikrofon) findest du am PC unter Einstellungen.</p>
+      <label class="perm-check"><input type="checkbox" id="setRequireConfirm"> Vor Aktionen nachfragen (aus = alles ohne Rückfrage)</label>
+      <label class="perm-field">Jarvis-Rechte (alle Quellen)
+        <select id="setPermissionTier">
+          <option value="1">1 – nur lesen</option>
+          <option value="2">2 – ändern</option>
+          <option value="3">3 – alles (volle Rechte)</option>
+        </select>
+      </label>
+      <label class="perm-field">Fernzugriff App/Handy
+        <select id="setWebTier">
+          <option value="1">1 – nur lesen</option>
+          <option value="2">2 – ändern</option>
+          <option value="3">3 – alles (volle Rechte)</option>
+        </select>
+      </label>
+      <label class="perm-field">Fernzugriff Telegram
+        <select id="setTelegramTier">
+          <option value="1">1 – nur lesen</option>
+          <option value="2">2 – ändern</option>
+          <option value="3">3 – alles (volle Rechte)</option>
+        </select>
+      </label>
+      <label class="perm-field">Fernzugriff Satellit
+        <select id="setSatelliteTier">
+          <option value="1">1 – nur lesen</option>
+          <option value="2">2 – ändern</option>
+          <option value="3">3 – alles (volle Rechte)</option>
+        </select>
+      </label>
+      <div class="perm-section" id="streamSettingsSection">
+        <div class="perm-section-title">Streams &amp; FPS</div>
+        <p class="perm-hint">Auflösung, Bildrate und Qualität für alle Übertragungen. Änderungen gelten sofort – die Handy-Bildschirm-Breite beim nächsten Start der Freigabe.</p>
+        <div class="stream-group">
+          <div class="stream-group-title">PC-Bildschirm ans Handy</div>
+          <label class="perm-field">Auflösung
+            <select id="ssScreenRes">
+              <option value="640">640 px</option>
+              <option value="960">960 px</option>
+              <option value="1280">1280 px</option>
+              <option value="1600">1600 px</option>
+              <option value="1920">1920 px</option>
+              <option value="2560">2560 px</option>
+              <option value="3840">3840 px</option>
+            </select>
+          </label>
+          <label class="perm-field">FPS
+            <select id="ssScreenFps">
+              <option value="5">5</option>
+              <option value="10">10</option>
+              <option value="15">15</option>
+              <option value="24">24</option>
+              <option value="30">30</option>
+            </select>
+          </label>
+          <label class="perm-field">Qualität
+            <select id="ssScreenQual">
+              <option value="20">20</option>
+              <option value="30">30</option>
+              <option value="40">40</option>
+              <option value="50">50</option>
+              <option value="60">60</option>
+              <option value="70">70</option>
+              <option value="80">80</option>
+              <option value="90">90</option>
+              <option value="95">95</option>
+            </select>
+          </label>
+        </div>
+        <div class="stream-group">
+          <div class="stream-group-title">Handy-Kamera an PC</div>
+          <label class="perm-field">FPS
+            <select id="ssCamFps">
+              <option value="1">1</option>
+              <option value="5">5</option>
+              <option value="10">10</option>
+              <option value="15">15</option>
+              <option value="24">24</option>
+              <option value="30">30</option>
+            </select>
+          </label>
+          <label class="perm-field">Auflösung
+            <select id="ssCamRes">
+              <option value="320">320 px</option>
+              <option value="480">480 px</option>
+              <option value="640">640 px</option>
+              <option value="960">960 px</option>
+              <option value="1280">1280 px</option>
+              <option value="1920">1920 px</option>
+            </select>
+          </label>
+          <label class="perm-field">Qualität
+            <select id="ssCamQual">
+              <option value="20">20</option>
+              <option value="30">30</option>
+              <option value="40">40</option>
+              <option value="50">50</option>
+              <option value="60">60</option>
+              <option value="70">70</option>
+              <option value="80">80</option>
+              <option value="90">90</option>
+              <option value="95">95</option>
+            </select>
+          </label>
+        </div>
+        <div class="stream-group">
+          <div class="stream-group-title">Handy-Bildschirm an PC</div>
+          <label class="perm-field">FPS
+            <select id="ssPhoneFps">
+              <option value="1">1</option>
+              <option value="2">2</option>
+              <option value="5">5</option>
+              <option value="10">10</option>
+              <option value="15">15</option>
+              <option value="24">24</option>
+              <option value="30">30</option>
+            </select>
+          </label>
+          <label class="perm-field">Auflösung
+            <select id="ssPhoneRes">
+              <option value="320">320 px</option>
+              <option value="480">480 px</option>
+              <option value="540">540 px</option>
+              <option value="720">720 px</option>
+              <option value="1080">1080 px</option>
+              <option value="1920">1920 px</option>
+            </select>
+          </label>
+          <label class="perm-field">Qualität
+            <select id="ssPhoneQual">
+              <option value="20">20</option>
+              <option value="30">30</option>
+              <option value="40">40</option>
+              <option value="50">50</option>
+              <option value="60">60</option>
+              <option value="70">70</option>
+              <option value="80">80</option>
+              <option value="90">90</option>
+              <option value="95">95</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div class="perm-actions">
+        <button type="button" id="settingsSave" class="perm-primary">Speichern</button>
+      </div>
+      <p id="settingsNote" class="perm-note"></p>
     </div>
   </div>
 
@@ -214,23 +608,138 @@
   </div>
 
   <footer>
+    <button id="clipBtn" class="tools-btn clip-btn" title="Letzte Sekunden als Clip speichern" aria-label="Clip speichern">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="m16 10 5-3v10l-5-3z"/></svg>
+    </button>
     <button id="toolsBtn" class="tools-btn" title="Weitere Funktionen" aria-label="Weitere Funktionen">
-      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>
     </button>
     <div class="input-shell">
       <button id="micBtn" class="mic-btn input-mic" title="Sprachnachricht aufnehmen" aria-label="Sprachnachricht aufnehmen">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/><path d="M12 17v4"/><path d="M8.5 21h7"/></svg>
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/><path d="M12 17v4"/><path d="M8.5 21h7"/></svg>
       </button>
-      <input type="text" id="input" placeholder="Sag oder schreibe etwas ..." autocomplete="off">
+      <input type="text" id="input" placeholder="Sag oder schreibe etwas ..." autocomplete="off" aria-label="Nachricht an Jarvis">
       <button id="send" class="send-btn" title="Senden" aria-label="Senden">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5.5 11.5 6.5-6.5 6.5 6.5"/></svg>
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5.5 11.5 6.5-6.5 6.5 6.5"/></svg>
       </button>
     </div>
   </footer>
+
+  <aside id="historyPanel" class="history-panel hidden" aria-label="Chatverlauf">
+    <div class="hp-head">
+      <span>Verlauf</span>
+      <button id="histClose" aria-label="Schließen">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <div id="histList"></div>
+  </aside>
 </div>
 
+<script src="/static/phone-popout-host.js"></script>
 <script src="/static/plasma.js"></script>
 <script src="/static/desktop-controls.js"></script>
+<script src="/static/screen-receiver.js"></script>
 <script src="/static/app.js"></script>
+<script>
+/* ---------- Design-Extras: Reaktor-Ruhezustand + Verlauf ----------
+   Bewusst hier statt in app.js, damit die Chat-Logik unangetastet bleibt. */
+(function () {
+  var chat = document.getElementById("chat");
+  var hero = document.getElementById("hero");
+  var panel = document.getElementById("historyPanel");
+  var histBtn = document.getElementById("histBtn");
+  var histList = document.getElementById("histList");
+
+  // Reaktor zeigen, solange noch keine eigene Nachricht im Verlauf steht.
+  // Die Begruessung wandert dabei aus dem Chat unter den Ring.
+  var heroText = document.getElementById("heroText");
+  function syncHero() {
+    if (!chat || !hero) return;
+    var bubbles = chat.querySelectorAll(".bubble:not(.sys):not(.tool)");
+    var first = bubbles[0];
+    var idle = chat.querySelectorAll(".bubble.user").length === 0 && bubbles.length <= 1;
+    if (first) first.classList.toggle("hero-hidden", idle);
+    if (heroText) {
+      var body = idle && first ? first.querySelector(".bubble-body") : null;
+      heroText.textContent = body ? body.textContent.trim() : "";
+    }
+    hero.classList.toggle("on", idle);
+    document.body.classList.toggle("chatting", !idle);
+  }
+  if (chat) {
+    new MutationObserver(syncHero).observe(chat, { childList: true });
+    syncHero();
+  }
+
+  function fmtTime(stamp) {
+    var m = /(\d{2}:\d{2})/.exec(stamp || "");
+    return m ? m[1] : "";
+  }
+
+  function jumpTo(text) {
+    var hits = chat.querySelectorAll(".bubble.user .bubble-body");
+    for (var i = hits.length - 1; i >= 0; i--) {
+      if (hits[i].textContent.trim() === text) {
+        hits[i].scrollIntoView({ block: "center", behavior: "smooth" });
+        return;
+      }
+    }
+  }
+
+  async function loadList() {
+    histList.innerHTML = "";
+    var entries = [];
+    try {
+      var resp = await fetch("/api/history", { cache: "no-store" });
+      var data = await resp.json();
+      entries = data.entries || [];
+    } catch (_) { entries = []; }
+    var rows = [];
+    entries.forEach(function (line) {
+      var m = /^\[([^\]]+)\]\s+DU[:\s](.*)$/.exec(line);
+      if (m) rows.push({ time: fmtTime(m[1]), text: m[2].trim() });
+    });
+    rows = rows.slice(-25).reverse();
+    if (!rows.length) {
+      histList.innerHTML = '<p class="hp-empty">Noch kein Verlauf.</p>';
+      return;
+    }
+    rows.forEach(function (row) {
+      var b = document.createElement("button");
+      b.className = "hp-item";
+      var s = document.createElement("span");
+      s.textContent = row.text.length > 46 ? row.text.slice(0, 46) + "…" : row.text;
+      var t = document.createElement("small");
+      t.textContent = row.time;
+      b.appendChild(s);
+      b.appendChild(t);
+      b.addEventListener("click", function () {
+        panel.classList.add("hidden");
+        histBtn.classList.remove("active");
+        jumpTo(row.text);
+      });
+      histList.appendChild(b);
+    });
+  }
+
+  function closePanel() {
+    panel.classList.add("hidden");
+    histBtn.classList.remove("active");
+  }
+
+  if (histBtn) {
+    histBtn.addEventListener("click", function () {
+      var open = panel.classList.toggle("hidden") === false;
+      histBtn.classList.toggle("active", open);
+      if (open) loadList();
+    });
+  }
+  document.getElementById("histClose").addEventListener("click", closePanel);
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && !panel.classList.contains("hidden")) closePanel();
+  });
+})();
+</script>
 </body>
 </html>

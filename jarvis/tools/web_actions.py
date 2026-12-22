@@ -33,6 +33,7 @@ _SITE_WORDS = {
     "duckduckgo": "duckduckgo",
     "maps": "maps",
     "google maps": "maps",
+    "google": "google",
 }
 
 
@@ -117,7 +118,13 @@ def discord_voice(action: str = "mute") -> Tuple[bool, str]:
                 "Discord l\u00e4uft gerade nicht oder hat kein sichtbares "
                 "Fenster \u2013 ich kann nicht muten.")
         time.sleep(0.15)
-        pyautogui.hotkey(*combo)
+        # Ueber input_control senden: nutzt unter Wayland ydotool, damit der
+        # Kurzbefehl im fokussierten Discord-Fenster ankommt.
+        from jarvis.tools import input_control
+
+        ok_key, msg_key = input_control.press_key("+".join(combo))
+        if not ok_key:
+            return False, f"Discord-Aktion fehlgeschlagen: {msg_key}"
         target = "Mikrofon" if combo[-1] == "m" else "Mikrofon UND Audio-Ausgabe"
         return True, f"Discord: {target} umgeschaltet ({action})."
     except Exception as exc:

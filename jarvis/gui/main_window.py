@@ -50,7 +50,7 @@ from jarvis.gui.theme import (
 from jarvis.ocr.reader import OCRReader
 from jarvis.tools.registry import ToolRegistry
 from jarvis.tts.engine import TTSEngine
-from jarvis.tts.piper_tts import PiperTTS
+from jarvis.tts.piper_voice import PiperTTS
 from jarvis.utils.helpers import project_root, set_autostart
 from jarvis.utils.logger import log
 from jarvis.utils.sound import SoundPlayer, set_player
@@ -59,6 +59,29 @@ from jarvis.voice.controller import VoiceController
 from jarvis.voice.stt import Transcriber
 
 MSG_NOT_FOUND = "Kein Modell-Dienst erreichbar. Pruefe Cloud-API-URL und -Key in den Einstellungen."
+
+_GEMINI_STT_HOST = "generativelanguage.googleapis.com"
+
+
+def _cloud_stt_active(settings) -> bool:
+    """True, wenn normale Sprachbefehle ueber Gemini laufen sollen.
+
+    Spiegelt die Auswahl in ``Transcriber._cloud_enabled``: im lokalen
+    Modus, ohne API-Key oder bei explizit lokalem Whisper bleibt die
+    Cloud-Erkennung aus. Nur dann darf das lokale Whisper-Modell fuer
+    Barge-In und Offline-Fallback bei Bedarf geladen werden.
+    """
+    if bool(getattr(settings, "is_local_mode", False)):
+        return False
+    if not str(getattr(settings, "api_key", "") or "").strip():
+        return False
+    engine = str(getattr(settings, "stt_engine", "auto") or "auto").strip().lower()
+    if engine in ("local", "whisper", "off"):
+        return False
+    if engine == "gemini":
+        return True
+    base_url = str(getattr(settings, "api_base_url", "") or "")
+    return _GEMINI_STT_HOST in base_url
 
 _DIALOG_SETTING_FIELDS = (
     "server_host", "server_port", "model_name", "api_base_url", "api_key",
@@ -69,7 +92,7 @@ _DIALOG_SETTING_FIELDS = (
     "silence_after_speech", "barge_in_enabled", "mic_device_index", "tts_enabled", "tts_engine", "tts_volume", "tts_rate",
     "tts_pitch", "tts_warmth", "tts_voice_id", "piper_voice", "tts_edge_voice", "kokoro_voice", "ocr_language",
     "wake_word_enabled", "wake_word", "wake_threshold", "ack_sound_path",
-    "require_confirmation", "autostart", "auto_listen_on_start",
+    "require_confirmation", "permission_max_tier", "autostart", "auto_listen_on_start",
     "allow_downloads", "language", "idle_animation", "hud_enabled",
     "widget_mode", "dynamic_bar_enabled", "dynamic_bar_hide_when_idle",
     "resource_watch_enabled", "ram_warn_percent",
@@ -119,6 +142,8 @@ class _ConnCheckWorker(QObject):
 
 class MainWindow(QMainWindow):
     webcam_frame = Signal(bytes)
+    webcam_start = Signal()
+    webcam_stop = Signal()
     # Chat-Ausgaben aus Hintergrund-Threads: Qt-Widgets duerfen NUR im
     # GUI-Thread angefasst werden - Signale marshalen dorthin.
     chat_system = Signal(str, bool)   # text, error
@@ -135,10 +160,21 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.webcam_frame.connect(self._show_webcam_frame)
+        self.webcam_start.connect(self._webcam_stream_start)
+        self.webcam_stop.connect(self._webcam_stream_stop)
         self._webcam_latest = None
         self._webcam_last_ts = 0.0
         self._webcam_timer = None
         self.settings = Settings.load()
+        # Im Tray-Betrieb gibt es kein sichtbares Qt-Fenster. Dialoge und das
+        # Qt-Tray wuerden dort unsichtbar blockieren.
+        self._headless = os.environ.get("JARVIS_HEADLESS") == "1"
+        # Einzige Wahrheit fuer die Sprache: an/aus/Einzelaufnahme. Der
+        # Schalter darf nicht mehr durch einen beendeten Thread "aus"
+        # werden, waehrend der Nutzer ihn eingeschaltet hat.
+        self._voice_wanted = False
+        self._voice_restart_attempts = 0
+        self._voice_restart_timer = None
 
         self.client = self._make_client()
         self.ocr_reader = OCRReader(self.settings.ocr_language)
@@ -182,9 +218,13 @@ class MainWindow(QMainWindow):
             device=self.settings.whisper_device,
             compute_type=self.settings.whisper_compute,
             allow_downloads=self.settings.allow_downloads,
+            # 4 statt 6 Threads: die GPU rechnet, die Kerne bleiben fuer GUI,
+            # Piper-Stimme und Discord frei.
+            cpu_threads=4,
             **self._stt_cloud_kwargs(),
         )
         self.voice = VoiceController(self.settings, self.transcriber, self)
+        self._install_cloud_stt_preload_guard()
 
         # Telegram-Bridge (optional): Jarvis vom Handy steuern.
         try:
@@ -236,6 +276,9 @@ class MainWindow(QMainWindow):
                          name="jarvis-warmup").start()
         self._answer_pending = False
         self._last_barge_in_ts = 0.0
+        self._pending_voice_text = ""
+        self._pending_voice_deadline = 0.0
+        self._pending_voice_timer = None
         self._fastpath_busy = False
         self._closing = False
         self._pending_whisper_change = False
@@ -244,7 +287,9 @@ class MainWindow(QMainWindow):
         # Im Hotword-Standby wird STT nicht benoetigt; nach 5 Minuten ohne
         # Sprachaktivitaet wird das Modell freigegeben und beim naechsten
         # Befehl automatisch neu geladen.
-        self._stt_idle_unload_ms = 300_000
+        # 5 min waren zu kurz: Nach einer Pause lud Whisper 6-10 s nach, der
+        # erste Befehl wartete. 20 min halten das Modell bereit (1,6 GB RAM).
+        self._stt_idle_unload_ms = 1_200_000
         self._stt_idle_timer = QTimer(self)
         self._stt_idle_timer.setSingleShot(True)
         self._stt_idle_timer.timeout.connect(self._unload_stt_if_idle)
@@ -253,6 +298,10 @@ class MainWindow(QMainWindow):
         self._stream_text = ""
         self._stream_spoke = False
         self._stream_speak_buf = ""
+        # Alle Saetze, die in DIESER Runde schon vorgelesen wurden. Damit wird
+        # eine Antwort nie zweimal gesprochen, wenn die Live-Blase vor dem
+        # fertigen Text verworfen wird.
+        self._turn_spoken = ""
         # Status fuer _finish_fastpath/_poll_fp_watch (QTimer wird dort
         # beim ersten Bedarf erzeugt).
         self._fp_watch_timer = None
@@ -282,7 +331,8 @@ class MainWindow(QMainWindow):
         self._conn_retry.setInterval(15000)
         self._conn_retry.timeout.connect(self.run_connection_check)
         self._tts_warned = False
-        self._base_status = "Bereit"
+        # Klar sagen, was zu tun ist. "Bereit" war beim Sprechen verwirrend.
+        self._base_status = "Sag \u201eHey Jarvis\u201c"
         self._voice_state = "off"
         self._orb_flags = {"listening": False, "thinking": False, "speaking": False}
         # Der Ruhemodus blendet Spalten aus. Der echte Sichtbarkeitszustand
@@ -345,6 +395,67 @@ class MainWindow(QMainWindow):
             cloud_base_url="" if local else (self.settings.api_base_url or ""),
         )
 
+    def _cloud_stt_active(self) -> bool:
+        return _cloud_stt_active(self.settings)
+
+    def _apply_stt_cloud_config(self) -> None:
+        """Aktualisiert die Cloud-STT-Parameter des laufenden Transcribers.
+
+        Ohne das wuerde ein Moduswechsel lokal <-> API den Transcriber mit
+        den alten Werten weiterlaufen lassen (z.B. Cloud-Key im Lokalmodus
+        oder fehlender Key nach dem Wechsel auf API).
+        """
+        transcriber = getattr(self, "transcriber", None)
+        if transcriber is None:
+            return
+        kwargs = self._stt_cloud_kwargs()
+        for attr, default in (
+            ("cloud_api_key", ""),
+            ("cloud_base_url", ""),
+            ("cloud_model", "gemini-3.5-flash-lite"),
+            ("stt_engine", "auto"),
+        ):
+            if hasattr(transcriber, attr):
+                try:
+                    setattr(transcriber, attr, kwargs.get(attr, default))
+                except Exception:
+                    log.debug("STT-Parameter %s nicht aktualisierbar", attr,
+                              exc_info=True)
+
+    def _install_cloud_stt_preload_guard(self) -> None:
+        """Verhindert lokales Whisper-Vorladen fuer die Wake-Pruefung bei Cloud-STT.
+
+        ``VoiceController`` startet im Hotword-Standby einen Thread, der
+        ``_warm_verify_model`` aufruft und damit das lokale Whisper-Modell
+        laedt - auch wenn die Spracherkennung ueber Gemini laeuft. Das kostet
+        RAM/CPU/VRAM, obwohl Whisper dann nur fuer Barge-In und als
+        Offline-Fallback gebraucht wird. Die Pruefung bleibt dynamisch, damit
+        ein Moduswechsel lokal <-> API weiterhin funktioniert.
+        """
+        voice = getattr(self, "voice", None)
+        warm = getattr(voice, "_warm_verify_model", None)
+        if not callable(warm) or getattr(warm, "_jarvis_cloud_guard", False):
+            return
+        original = warm
+
+        def _guarded() -> None:
+            try:
+                if self._cloud_stt_active():
+                    log.info(
+                        "Whisper-Vorladen uebersprungen (Cloud-STT aktiv, "
+                        "lokales Modell nur bei Bedarf)."
+                    )
+                    return
+            except Exception:
+                log.debug("Cloud-STT-Pruefung fehlgeschlagen", exc_info=True)
+            original()
+
+        _guarded._jarvis_cloud_guard = True  # type: ignore[attr-defined]
+        try:
+            voice._warm_verify_model = _guarded
+        except Exception:
+            log.debug("Cloud-STT-Preload-Schutz nicht setzbar", exc_info=True)
+
     def _make_client(self) -> LMStudioClient:
         """LLM-Client fuer die gewaehlte Betriebsart bauen.
 
@@ -355,7 +466,10 @@ class MainWindow(QMainWindow):
         """
         local = bool(getattr(self.settings, "is_local_mode", False))
         server = get_local_server(self.settings) if local else None
-        model = self.settings.model_name
+        # effective_model: bei Gemini ohne eingetragenen Namen ein Modell,
+        # das dort auch existiert (statt eines 404 auf "local-model").
+        model = (self.settings.effective_model
+                 if not local else self.settings.model_name)
         vision = getattr(self.settings, "vision_model", "")
         if server is not None:
             # Das lokale Modell meldet sich unter seinem Dateinamen; das
@@ -373,6 +487,7 @@ class MainWindow(QMainWindow):
             vision_model=vision,
             reasoning_effort="" if local else getattr(self.settings, "reasoning_effort", ""),
             ensure_server=server.ensure_ready if server is not None else None,
+            keepalive=server.touch if server is not None else None,
         )
 
     def _apply_new_client(self) -> None:
@@ -393,6 +508,7 @@ class MainWindow(QMainWindow):
             return
         self.settings.llm_mode = mode
         self.settings.save()
+        self._apply_stt_cloud_config()
         self._apply_new_client()
         self._sync_mode_actions()
         if mode == "local":
@@ -408,6 +524,8 @@ class MainWindow(QMainWindow):
         else:
             # Cloud-Modus: lokalen Server sofort beenden (kein Stromverbrauch).
             stop_local_server()
+            # Ein spaeterer Rueckwechsel soll wieder vorladen duerfen.
+            self._prewarm_ts = 0.0
             if announce:
                 self.chat.add_system_message(
                     "Cloud-Modus aktiv (API). Der lokale Server ist beendet.")
@@ -448,6 +566,10 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def _setup_tray(self) -> None:
         """System-Tray-Icon: Jarvis minimiert ins Tray statt in die Taskleiste."""
+        if getattr(self, "_headless", False):
+            # Tauri zeichnet das sichtbare Tray. Ein zweites Qt-Tray waere
+            # unsichtbar und seine Aktionen nicht erreichbar.
+            return
         try:
             icon_path = os.path.join(project_root(), "jarvis.ico")
             if os.path.isfile(icon_path):
@@ -465,10 +587,17 @@ class MainWindow(QMainWindow):
             act_show.triggered.connect(self._restore_from_tray)
             act_hud = QAction("Mini-Widget", self)
             act_hud.triggered.connect(self._toggle_quick_hud)
+            # Sprachsteuerung auch ohne offenes Fenster bedienbar.
+            self._tray_voice_action = QAction("Sprachsteuerung", self)
+            self._tray_voice_action.setCheckable(True)
+            self._tray_voice_action.setChecked(self._voice_wanted)
+            self._tray_voice_action.triggered.connect(
+                lambda checked=False: self.voice_toggle.setChecked(bool(checked)))
             act_quit = QAction(icons.icon("close", 16), "Beenden", self)
             act_quit.triggered.connect(self._quit_app)
             menu.addAction(act_show)
             menu.addAction(act_hud)
+            menu.addAction(self._tray_voice_action)
             # Schnell umschalten: Cloud (API) <-> lokales Modell.
             menu_model = menu.addMenu("Modell")
             self._mode_group = QActionGroup(self)
@@ -593,6 +722,8 @@ class MainWindow(QMainWindow):
 
     def _popup_quick_hud(self, status: str | None = None) -> None:
         """Zeigt das Widget automatisch (Wake Word), unten an der Taskleiste."""
+        if getattr(self, "_headless", False):
+            return
         try:
             hud = self._ensure_quick_hud()
         except Exception as exc:
@@ -680,13 +811,11 @@ class MainWindow(QMainWindow):
             indicator.set_level(level)
 
     def _on_hud_listen(self) -> None:
-        """Sprechen-Knopf im Mini-Widget: Aufnahme starten bzw. beenden."""
+        """Sprechen-Knopf im Mini-Widget: eine Einzelaufnahme anfordern."""
         try:
-            if self._voice_active():
-                self.voice.stop_listening()
-                self._set_status(self._base_status)
-            else:
-                self.voice.start_once()
+            # request_once beendet eine laufende Einzelaufnahme beim zweiten
+            # Klick selbst und laesst den Dauerbetrieb unangetastet.
+            self.voice.request_once()
         except Exception as exc:
             log.warning("Sprachaufnahme aus dem Widget fehlgeschlagen: %s", exc)
 
@@ -1259,8 +1388,15 @@ class MainWindow(QMainWindow):
         Im Hotword-Standby (Wake Word aktiv) wird Whisper erst nach der
         Erkennung gebraucht - das Vorladen wuerde den Speicher dauerhaft
         belegen. Dort wird das Modell bei Bedarf geladen und nach einer
-        Leerlaufzeit wieder freigegeben.
+        Leerlaufzeit wieder freigegeben. Bei aktiver Cloud-STT wird das
+        lokale Modell gar nicht vorgeladen (nur Barge-In/Fallback nutzen es).
         """
+        if self._cloud_stt_active():
+            log.info(
+                "STT-Warmup uebersprungen (Cloud-STT aktiv, lokales Whisper "
+                "wird nur bei Bedarf geladen)"
+            )
+            return
         if getattr(self.settings, "wake_word_enabled", True):
             log.info(
                 "STT-Warmup uebersprungen (Hotword-Modus, Modell wird bei Bedarf geladen)"
@@ -1306,7 +1442,7 @@ class MainWindow(QMainWindow):
             "oder starte die dauerhafte Sprachsteuerung und sag \u201eHey Jarvis\u201c.",
             log_to_history=False,
         )
-        if not self.settings.model_name:
+        if not self.settings.effective_model:
             self.chat.add_system_message(
                 "Tipp: W\u00e4hle unter \u2699 Einstellungen ein Modell aus."
             )
@@ -1321,6 +1457,9 @@ class MainWindow(QMainWindow):
                 "auf das Modell.", error=True)
         self.run_connection_check()
         if self.settings.auto_listen_on_start:
+            # Wunsch VOR dem Schalter setzen: sonst gilt ein Stopper des
+            # alten Threads als "Nutzer hat ausgeschaltet".
+            self._voice_wanted = True
             self.voice_toggle.setChecked(True)
 
     # ------------------------------------------------------------------
@@ -1387,6 +1526,7 @@ class MainWindow(QMainWindow):
             self.chip_model.value_label.setText(shown_model or "\u2013")
             self.stage.set_model_name(shown_model or "\u2013")
             if (models and not self.settings.model_name
+                    and not (self.client.model or "").strip()
                     and not getattr(self.settings, "is_local_mode", False)):
                 self.settings.model_name = models[0]
                 self.settings.save()
@@ -1425,14 +1565,38 @@ class MainWindow(QMainWindow):
             self.chat.add_user_message(text)
             self._handle_stop_command(text)
             return
-        if self.agent.is_busy or self._fastpath_busy:
+        ask_open = False
+        try:
+            from jarvis.tools import ask as ask_tools
+            ask_open = ask_tools.is_open()
+        except Exception:
+            pass
+        if (self.agent.is_busy or self._fastpath_busy) and not ask_open:
             self.chat.add_system_message("Jarvis verarbeitet noch eine Anfrage \u2013 einen Moment.", error=False)
             return
         self.chat.add_user_message(text)
+        if self._is_clip_open_followup(text):
+            self._fastpath_busy = True
+            self.send_button.setEnabled(False)
+            self._run_instant_tool(("clip", {"action": "open"}), text)
+            return
         # Passende Mindmap-Aeste oeffnen sich erst auf Intent - nicht bei
         # jeder Frage. Die Buehne prueft die Stichworte selbst.
         self.stage.reveal_for_text(text)
-        self.agent.submit(text)
+        self._begin_turn()
+        self.agent.submit(text, source="gui", origin="gui")
+
+    def _begin_turn(self) -> None:
+        """Setzt den Zustand fuer EINE neue Antwort-Runde zurueck.
+
+        Beide Wege (getippt und gesprochen) muessen das aufrufen. Fehlte der
+        Reset, sprach Jarvis Saetze aus der vorigen Runde noch einmal vor -
+        genau die gemeldete Doppel-Antwort.
+        """
+        self._stream_spoke = False
+        self._stream_speak_buf = ""
+        self._turn_spoken = ""
+        self._answer_pending = True
 
     def _voice_active(self) -> bool:
         """Gerade Spracheingabe oder Ausgabe? Beim Stopp-Check mit used."""
@@ -1577,6 +1741,10 @@ class MainWindow(QMainWindow):
                 and getattr(self.agent, "last_source", "") == "satellite"):
             # Antwort wird an den Laptop gesprochen -> Haupt-PC nicht doppelt.
             return
+        if (getattr(self, "_call_active", False)
+                or getattr(self.agent, "last_source", "") == "call"):
+            # Live-Anruf: TTS laeuft im Anruf zur Handy-App, nicht am PC.
+            return
         self._stream_speak_buf += chunk
         while True:
             match = re.search(r"[.!?…](\s|$)", self._stream_speak_buf)
@@ -1587,27 +1755,55 @@ class MainWindow(QMainWindow):
             if len(sentence) < 2:
                 continue
             try:
+                # Neue Antwort laeuft (auch aus Web/Telegram/Satellit): sonst
+                # bleibt _answer_pending False und das Folge-Fenster oeffnet
+                # sich nie wieder.
+                self._answer_pending = True
                 self.voice.set_spoken_text(sentence)
                 if self.tts.speak(sentence):
                     self._stream_spoke = True
+                    self._turn_spoken = (self._turn_spoken + " " + sentence).strip()
             except Exception as exc:
                 log.warning("Streaming-TTS fehlgeschlagen: %s", exc)
                 break
 
     def _stream_speak_finish(self, text: str) -> None:
-        """Spricht den Rest der gestreamten Antwort (bzw. alles ohne Streaming)."""
-        if not self._stream_spoke:
+        """Spricht den Rest der gestreamten Antwort - nie das Ganze erneut.
+
+        Waehrend des Streamings liegen schon Saetze in der TTS-Warteschlange.
+        Wird die Live-Blase vorher verworfen (Tool-Aufruf, Wiederholung), stand
+        hier frueher der komplette Text noch einmal - Jarvis antwortete dadurch
+        doppelt (gemeldet: "er antwortet manchmal doppelt").
+        """
+        if (getattr(self.settings, "satellite_suppress_local_tts", True)
+                and getattr(self.agent, "last_source", "") == "satellite"):
+            # Antwort wird am Laptop gesprochen -> hier nicht doppelt.
             self._reset_stream_state()
-            self._maybe_speak(text)
+            QTimer.singleShot(0, self._signal_answer_done)
             return
-        rest = self._stream_speak_buf.strip()
+        if (getattr(self, "_call_active", False)
+                or getattr(self.agent, "last_source", "") == "call"):
+            # Live-Anruf: Antwort wird am Handy abgespielt, nicht am PC.
+            self._reset_stream_state()
+            QTimer.singleShot(0, self._signal_answer_done)
+            return
+        full = (text or "").strip()
+        spoken = (self._turn_spoken or "").strip()
         self._stream_spoke = False
         self._stream_speak_buf = ""
-        if rest and self.settings.tts_enabled:
+        self._answer_pending = True
+        rest = full
+        if spoken and full and spoken in full:
+            # Bereits gesprochenen Teil herausschneiden. Kein Anfang-Vergleich
+            # mehr: zwei Antworten, die gleich beginnen ("Erledigt, Chef."),
+            # wurden sonst verschluckt - Jarvis blieb still.
+            rest = full.replace(spoken, " ", 1).strip()
+        if rest and getattr(self.settings, "tts_enabled", False):
             try:
                 self.voice.set_spoken_text(rest)
-                self.tts.speak(rest)
-                return
+                if self.tts.speak(rest):
+                    self._turn_spoken = (spoken + " " + rest).strip()
+                    return
             except Exception as exc:
                 log.warning("TTS-Rest konnte nicht gesprochen werden: %s", exc)
         # Nichts mehr offen: Antwort ist fertig, sobald die Ausgabe endet.
@@ -1624,16 +1820,42 @@ class MainWindow(QMainWindow):
         """
         self.webcam_frame.emit(jpeg_bytes)
 
+    def on_webcam_start(self) -> None:
+        """Neuer Kamera-Stream (aus dem Web-Thread): Signal in GUI-Thread."""
+        self.webcam_start.emit()
+
+    def on_webcam_stop(self) -> None:
+        """Kamera am Handy aus (aus dem Web-Thread): Signal in GUI-Thread."""
+        self.webcam_stop.emit()
+
+    def _webcam_stream_start(self) -> None:
+        """Neuer Kamera-Stream: ein frueheres manuelles Schliessen zuruecksetzen."""
+        self._webcam_user_closed = False
+
+    def _webcam_stream_stop(self) -> None:
+        """Kamera am Handy aus: Fenster sofort verstecken und Puffer leeren."""
+        self._webcam_latest = None
+        self._webcam_last_ts = 0.0
+        self._webcam_user_closed = False
+        if getattr(self, "_webcam_timer", None) is not None:
+            self._webcam_timer.stop()
+        win = getattr(self, "_webcam_win", None)
+        if win is not None:
+            try:
+                win.hide()
+            except Exception:
+                pass
+
     def _show_webcam_frame(self, jpeg_bytes: bytes) -> None:
         """Empfaengt ein Kamerabild (GUI-Thread via Signal) und puffert es nur.
 
         Das tatsaechliche Zeichnen laeuft getaktet in _paint_webcam, damit
         eintreffende Frames den Event-Loop nicht fluten (sonst ruckelt es).
         """
-        self._webcam_latest = jpeg_bytes
-        self._webcam_last_ts = time.monotonic()
         if self._webcam_user_closed:
             return
+        self._webcam_latest = jpeg_bytes
+        self._webcam_last_ts = time.monotonic()
         try:
             if not hasattr(self, "_webcam_win") or self._webcam_win is None:
                 from PySide6.QtWidgets import QVBoxLayout
@@ -1666,6 +1888,10 @@ class MainWindow(QMainWindow):
                 return
             if time.monotonic() - self._webcam_last_ts > 4.0:
                 self._webcam_timer.stop()
+                self._webcam_latest = None
+                win = getattr(self, "_webcam_win", None)
+                if win is not None:
+                    win.hide()
                 return
             pix = QPixmap()
             if pix.loadFromData(self._webcam_latest):
@@ -1739,6 +1965,9 @@ class MainWindow(QMainWindow):
         if timer is not None:
             timer.stop()
         self._answer_pending = False
+        # Runde endet: Merker leeren, damit die NAECHSTE Antwort (egal von
+        # welchem Weg) wieder komplett gesprochen wird.
+        self._turn_spoken = ""
         if self.voice.is_listening():
             self.voice.notify_answer_finished()
 
@@ -1769,6 +1998,14 @@ class MainWindow(QMainWindow):
 
     def _on_confirmation_needed(self, title: str, message: str) -> None:
         log.info("Dialog: %s | %s", title, message)
+        if getattr(self, "_headless", False):
+            # Kein unsichtbares QMessageBox: die Bestaetigung laeuft ueber
+            # Web/Tray. Kommt sie trotzdem hier an, lieber ablehnen als den
+            # GUI-Thread fuer immer blockieren.
+            log.warning("Bestaetigung ohne sichtbaren Dialog abgelehnt: %s",
+                        title)
+            self.agent.set_confirmation(False)
+            return
         box = QMessageBox(self)
         box.setWindowTitle(title)
         box.setIcon(QMessageBox.Question)
@@ -1802,41 +2039,96 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Sprachsteuerung
     def _on_mic_toggled(self, checked: bool) -> None:
-        if checked:
-            if self.voice.is_listening():
-                return
-            if self.voice_toggle.isChecked():
-                self.voice_toggle.blockSignals(True)
-                self.voice_toggle.setChecked(False)
-                self.voice_toggle.blockSignals(False)
+        """Mikrofonknopf: eine Aufnahme, ohne den Dauerbetrieb zu stoppen."""
+        if not checked:
+            if not self._voice_wanted:
                 self.voice.stop_listening()
-            try:
-                self.voice.start_once()
-            except Exception as exc:
-                log.exception("Mikrofon konnte nicht gestartet werden")
-                self._on_voice_error(str(exc))
-                self.mic_button.setChecked(False)
-        else:
-            self.voice.stop_listening()
+            return
+        try:
+            self.voice.request_once()
+        except Exception as exc:
+            log.exception("Mikrofon konnte nicht gestartet werden")
+            self._on_voice_error(str(exc))
+        # Der Knopf ist eine Aktion, kein Dauerzustand. Der Zustand steht
+        # im Sprachschalter und im Status.
+        self.mic_button.blockSignals(True)
+        self.mic_button.setChecked(False)
+        self.mic_button.blockSignals(False)
 
     def _restart_voice(self) -> None:
-        """Startet die Sprachsteuerung mit den neuen Wake-/Mikrofonwerten."""
-        if getattr(self, "_closing", False):
+        """Startet den Dauerbetrieb mit neuen Wake-/Mikrofonwerten neu."""
+        if getattr(self, "_closing", False) or not self._voice_wanted:
             return
+        timer = getattr(self, "_voice_restart_timer", None)
+        if timer is not None:
+            timer.stop()
+        self._voice_restart_attempts = 0
+        self.voice_toggle.blockSignals(True)
         self.voice_toggle.setChecked(True)
+        self.voice_toggle.blockSignals(False)
+        self.voice_toggle.setToolTip("Sprachsteuerung stoppen")
+        self.voice.start_continuous()
+        self._sync_tray_voice()
 
     def _on_voice_toggle(self, checked: bool) -> None:
         if checked:
+            self._voice_wanted = True
+            self._voice_restart_attempts = 0
+            timer = getattr(self, "_voice_restart_timer", None)
+            if timer is not None:
+                timer.stop()
             if self.mic_button.isChecked():
                 self.mic_button.blockSignals(True)
                 self.mic_button.setChecked(False)
                 self.mic_button.blockSignals(False)
-                self.voice.stop_listening()
             self.voice.start_continuous()
             self.voice_toggle.setToolTip("Sprachsteuerung stoppen")
         else:
+            self._voice_wanted = False
+            self._voice_restart_attempts = 0
+            timer = getattr(self, "_voice_restart_timer", None)
+            if timer is not None:
+                timer.stop()
             self.voice.stop_listening()
             self.voice_toggle.setToolTip("Sprachsteuerung starten")
+        self._sync_tray_voice()
+
+    def _sync_tray_voice(self) -> None:
+        action = getattr(self, "_tray_voice_action", None)
+        if action is None:
+            return
+        action.blockSignals(True)
+        action.setChecked(bool(self._voice_wanted))
+        action.blockSignals(False)
+
+    def _schedule_voice_restart(self) -> None:
+        """Startet die Sprache nach einem unerwarteten Ende erneut."""
+        if getattr(self, "_closing", False) or not self._voice_wanted:
+            return
+        delays = (1.0, 2.0, 5.0, 10.0, 30.0)
+        attempt = int(getattr(self, "_voice_restart_attempts", 0) or 0)
+        delay = delays[min(attempt, len(delays) - 1)]
+        self._voice_restart_attempts = attempt + 1
+        timer = getattr(self, "_voice_restart_timer", None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._restart_voice_if_wanted)
+            self._voice_restart_timer = timer
+        timer.start(int(delay * 1000))
+        log.info("Sprachsteuerung startet in %.0f s neu (Versuch %d)",
+                 delay, attempt + 1)
+
+    def _restart_voice_if_wanted(self) -> None:
+        if (getattr(self, "_closing", False) or not self._voice_wanted
+                or self.voice.isRunning()):
+            return
+        self.voice_toggle.blockSignals(True)
+        self.voice_toggle.setChecked(True)
+        self.voice_toggle.blockSignals(False)
+        self.voice_toggle.setToolTip("Sprachsteuerung stoppen")
+        self.voice.start_continuous()
+        self._sync_tray_voice()
 
     # Stopp-Erkennung bewusst streng: der Befehl muss die GANZE Eingabe
     # sein. Ein blosses Praefix-Muster faengt sonst normale Saetze mit
@@ -1886,6 +2178,7 @@ class MainWindow(QMainWindow):
         direkt wieder, sobald der gerade laufende Turn endet.
         """
         # 1. Alles zurueckstellen, was noch auf Ausfuehrung wartet.
+        self._clear_pending_voice()
         self.agent.request_cancel()   # verwirft auch die Pending-Queue
         self.tts.stop()               # leert die Audio-Warteschlange
         self._stop_web_audio()        # stoppt auch die Wiedergabe im Web
@@ -1967,15 +2260,27 @@ class MainWindow(QMainWindow):
     _MEDIA_ONLINE_RE = re.compile(
         r"\b(youtube|internet|google|online|browser)\b", re.IGNORECASE)
     # Multitasking-Schnellpfad: Kettensaetze lokal erkennen & sofort ausfuehren
+    # Folge-Befehl nach einer Clip-Frage: "(Ey,) ja, oeffne den mal bitte"
+    # oder nur "ja". Nur aktiv, wenn die letzte Antwort das Oeffnen eines
+    # Clips angeboten hat (siehe _is_clip_open_followup).
+    _CLIP_OPEN_FOLLOWUP_RE = re.compile(
+        r"^\s*(?:hey\s+jarvis[,\s]+)?"
+        r"(?:(?:ey|ja|jo|ok|okay|bitte|genau|doch|los)[,\s]+)*"
+        r"(?:\u00f6ffne|oeffne|offne|zeige?|mach\s+auf|spiel)\s+"
+        r"(?:mir\s+)?(?:bitte\s+|mal\s+)?(?:den|ihn|es|das|die)"
+        r"(?:\s+(?:neuesten?|letzten?|clip|video)){0,3}"
+        r"(?:\s+(?:mal|bitte|doch))*\s*[.!]?$",
+        re.IGNORECASE,
+    )
+    _CLIP_OPEN_YES_RE = re.compile(
+        r"^\s*(?:hey\s+jarvis[,\s]+)?(?:ey[,\s]+)?"
+        r"(?:ja|jo|ok|okay|gerne)(?:\s+bitte)?\s*[.!]?$",
+        re.IGNORECASE,
+    )
     # Sofort-Ausfuehrung ohne LLM: eindeutige, ungefaehrliche Aktionen
     _INSTANT_TOOLS = {"close_app", "close_window", "media_control",
-                      "window_control", "screenshot", "open_path", "open_app"}
-    # Timer / Erinnerungen ("stell einen timer auf 5 minuten")
-    _TIMER_TRIGGER_RE = re.compile(
-        r"\b(timer|erinner\w*|weck\w*|alarm|stoppuhr)\b", re.IGNORECASE)
-    _TIMER_TIME_RE = re.compile(
-        r"(\d+)\s*(sekunden?|sek\b|minuten?|min\b|stunden?|std\b|h\b)",
-        re.IGNORECASE)
+                      "window_control", "screenshot", "open_path", "open_app",
+                      "set_system_volume", "mute_system", "get_latest_item"}
     # Chat-Statistik ("wie viele nachrichten heute?")
     _STATS_RE = re.compile(
         r"\b(?:wie\s+(?:viele|viel)[^.?]*|statistik|auswertung)\b"
@@ -2080,6 +2385,23 @@ class MainWindow(QMainWindow):
         site = detect_site(self._norm(t)) or ""
         return site, q
 
+    def _open_media_fastpath(self, kategorie: str, zeitraum: str):
+        """Oeffnet Medien nur innerhalb der zentralen Rechte-Grenze (Stufe 2)."""
+        denial = self.registry.tier_denial(2, "gui")
+        if denial is not None:
+            try:
+                self.registry.audit(
+                    action="denied", source="gui",
+                    tool="open_clip_or_screenshot",
+                    args={"kategorie": kategorie, "zeit": zeitraum},
+                    ok=False, error=denial,
+                )
+            except Exception:
+                pass
+            return False, denial
+        from jarvis.tools.latest_item import open_media_at
+        return open_media_at(kategorie, zeitraum)
+
     def _match_media_fastpath(self, text: str):
         """(kategorie, zeit_text) fuer Clip/Screenshot-Oeffnen oder None."""
         t = str(text or "").strip()
@@ -2147,32 +2469,28 @@ class MainWindow(QMainWindow):
         return befehle
 
     def _match_timer_fastpath(self, text: str):
-        """Erkennt Timer/Erinnerungen lokal -> (sekunden, notiz) oder None."""
-        t = str(text or "").strip()
-        if not t or len(t) > 120:
+        """Erkennt Timer/Erinnerungen lokal -> (sekunden, notiz) oder None.
+
+        Nutzt dieselbe Erkennung wie der Agent (inkl. Frage-/Kettenschutz),
+        damit Sprache, Tippen, Web und Telegram sich gleich verhalten.
+        """
+        try:
+            from jarvis.ai.command_fallback import detect_timer_command
+        except Exception:
             return None
-        if not self._TIMER_TRIGGER_RE.search(t):
-            return None
-        m = self._TIMER_TIME_RE.search(t)
-        if not m:
-            return None
-        menge = int(m.group(1))
-        einh = m.group(2).lower()
-        if einh.startswith(("st", "h")):      # stunden / std / h
-            sek = menge * 3600
-        elif einh.startswith("m"):            # minuten / min
-            sek = menge * 60
-        else:                                  # sekunden / sek
-            sek = menge
-        if sek < 5 or sek > 12 * 3600:
-            return None
-        notiz = t[m.end():].strip(" ,.;")
-        notiz = re.sub(r"^(?:bitte\s+)?(?:dass\s+)?(?:an|auf)\s+", "",
-                       notiz, flags=re.IGNORECASE)
-        return sek, notiz
+        return detect_timer_command(text)
 
     def _run_timer(self, sek: int, notiz: str) -> None:
         """Startet einen Timer (GUI-Thread, feuert mit Sprache + Chat)."""
+        denial = self.registry.tier_denial(2, "gui")
+        if denial is not None:
+            self.chat.add_jarvis_message(denial)
+            try:
+                self.tts.speak(denial[:250])
+            except Exception:
+                pass
+            self._finish_fastpath()
+            return
         if sek >= 3600:
             label = f"{sek // 3600} Stunden"
             if (sek % 3600) // 60:
@@ -2183,6 +2501,13 @@ class MainWindow(QMainWindow):
             label = f"{sek} Sekunden"
         self.chat.add_system_message(f"\u23f1\ufe0f Timer gestartet: {label}")
         try:
+            self.registry.audit(
+                action="started", source="gui", tool="timer",
+                args={"seconds": int(sek), "note": notiz}, ok=True,
+                confirm=True, tier=1)
+        except Exception:
+            pass
+        try:
             self.tts.speak(f"Timer f\u00fcr {label} gestartet.")
         except Exception:
             pass
@@ -2190,6 +2515,14 @@ class MainWindow(QMainWindow):
         def _fire() -> None:
             self.chat.add_jarvis_message(
                 "\u23f0 Zeit ist um!" + (f" ({notiz})" if notiz else ""))
+            try:
+                self.registry.audit(
+                    action="ok", source="gui", tool="timer",
+                    args={"seconds": int(sek), "note": notiz,
+                          "event": "abgelaufen"},
+                    ok=True, confirm=True, tier=1)
+            except Exception:
+                pass
             try:
                 self.cues.success()
             except Exception:
@@ -2252,18 +2585,21 @@ class MainWindow(QMainWindow):
         t = str(text or "").strip()
         if not t or len(t) > 80:
             return None
-        m = self._PRESET_RUN_RE.match(t)
-        if m:
-            name = m.group("name").strip().lower()
-            # Preset-Namen sind 2-24 Zeichen (siehe presets._NAME_RE).
-            if 2 <= len(name) <= 24:
-                return name
-            # Zu lang -> vermutlich doch ein Satz, unten weiterpruefen.
         try:
             from jarvis.tools import presets as preset_store
         except Exception:
             return None
         namen = [n.lower() for n in preset_store.preset_names()]
+        m = self._PRESET_RUN_RE.match(t)
+        if m:
+            name = preset_store.lookup_key(m.group("name").strip().lower())
+            # Nur BEKANNTE Presets ausfuehren. Frueher setzte der Fastpath bei
+            # jedem "Preset <wort>" eine Suche in Gang und antwortete
+            # "Preset 'x' kenne ich nicht" - auch wenn der Satz gar kein
+            # Befehl war.
+            if name in namen or name in [a.lower() for a in preset_store.alias_keys()]:
+                return name
+            return None
         hat_preset_wort = re.search(r"\bpresets?\b|\bmakros?\b", t, re.IGNORECASE)
         if not hat_preset_wort or not namen:
             return None
@@ -2292,9 +2628,10 @@ class MainWindow(QMainWindow):
                 if self._CHAIN_VERB_RE.search(rest):
                     return None
                 return preset_store.lookup_key(cand)
-        # Reden ueber Presets ohne konkreten Namen -> nur Namensliste (kein LLM,
-        # damit Jarvis nicht stattdessen die ganzen Funktionen aufzaehlt).
-        return "!" if hat_preset_wort else None
+        # Satz mit dem Wort 'Preset', aber ohne konkreten Namen: kein
+        # Schnellpfad. Frueher antwortete Jarvis hier immer nur mit der
+        # Namensliste und verstand den Satz nicht. Jetzt entscheidet das Modell.
+        return None
 
     def _run_preset_fastpath(self, name: str) -> None:
         """Fuehrt ein Preset sofort lokal aus (kein LLM)."""
@@ -2578,6 +2915,57 @@ class MainWindow(QMainWindow):
             log.debug("User-Event fuer die Web-Oberflaeche fehlgeschlagen",
                       exc_info=True)
 
+    def _clear_pending_voice(self) -> None:
+        self._pending_voice_text = ""
+        self._pending_voice_deadline = 0.0
+        timer = getattr(self, "_pending_voice_timer", None)
+        if timer is not None:
+            try:
+                timer.stop()
+            except Exception:
+                pass
+
+    def _defer_voice_transcript(self, text: str) -> None:
+        """Gesagtes merken und nachholen, sobald Jarvis nicht mehr busy ist."""
+        text = (text or "").strip()
+        if not text:
+            return
+        now = time.monotonic()
+        self._pending_voice_text = text
+        if not self._pending_voice_deadline:
+            self._pending_voice_deadline = now + 90.0
+        timer = getattr(self, "_pending_voice_timer", None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._retry_pending_voice)
+            self._pending_voice_timer = timer
+        timer.start(120)
+        log.info("Spracheingabe wartet auf freien Agenten: %s", text[:80])
+
+    def _retry_pending_voice(self) -> None:
+        if getattr(self, "_closing", False):
+            self._clear_pending_voice()
+            return
+        text = getattr(self, "_pending_voice_text", "")
+        if not text:
+            return
+        if self.agent.is_busy or self._fastpath_busy:
+            if time.monotonic() >= getattr(self, "_pending_voice_deadline", 0.0):
+                self._clear_pending_voice()
+                self._add_user_message(text)
+                self.chat.add_system_message(
+                    "Jarvis ist noch besch\u00e4ftigt \u2013 bitte sp\u00e4ter noch "
+                    "einmal sagen.", error=False)
+                self._set_status(self._base_status)
+                return
+            timer = getattr(self, "_pending_voice_timer", None)
+            if timer is not None:
+                timer.start(120)
+            return
+        self._clear_pending_voice()
+        self._on_transcript(text)
+
     def _on_transcript(self, text: str) -> None:
         # Stopp-Befehl auch waehrend des Sprechens/Verarbeitens auswerten.
         # Auch kurz NACH einem Barge-In: dort sind TTS/Agent bereits
@@ -2590,25 +2978,32 @@ class MainWindow(QMainWindow):
             self._add_user_message(text)
             self._handle_stop_command(text)
             return
-        # Keine Inhaltspruefung: alles Gesprochene wird verarbeitet;
-        # das Gespraechsende steuert allein das 6-Sekunden-Stille-Timeout.
-        if self.agent.is_busy:
-            # Gesagtes trotzdem protokollieren/anzeigen.
-            self._add_user_message(text)
-            self.chat.add_system_message(
-                "Jarvis verarbeitet noch eine Anfrage \u2013 einen Moment.", error=False
-            )
-            return
-        if self._fastpath_busy:
-            self._add_user_message(text)
-            self.chat.add_system_message(
-                "Jarvis f\u00fchrt noch einen Schnellbefehl aus \u2013 einen Moment.",
-                error=False,
-            )
+        # Offene Rueckfrage (ask_user): die gesprochene Antwort geht direkt
+        # an den wartenden Durchlauf. Frueher landete sie in der Warteschlange
+        # ("Spracheingabe wartet auf freien Agenten") und der Agent hing bis
+        # zum 180-s-Timeout fest - die Anzeige oben blieb auf "denkt nach".
+        try:
+            from jarvis.tools import ask as ask_tools
+            if ask_tools.is_open():
+                self._clear_pending_voice()
+                self._add_user_message(text)
+                self.agent.submit(text, source="gui", origin="pc-stt")
+                return
+        except Exception:
+            pass
+        # Keine Inhaltspruefung: alles Gesprochene wird verarbeitet.
+        # Ist Jarvis noch mit der letzten Antwort beschaeftigt, wird der
+        # gesprochene Text NICHT mehr verworfen (wie am Handy): er wartet
+        # kurz und wird verarbeitet, sobald Jarvis frei ist.
+        if self.agent.is_busy or self._fastpath_busy:
+            self._defer_voice_transcript(text)
             return
         self._add_user_message(text)
         self._fastpath_busy = True
         self.send_button.setEnabled(False)
+        if self._is_clip_open_followup(text):
+            self._run_instant_tool(("clip", {"action": "open"}), text)
+            return
         # Timer/Erinnerung: komplett lokal, kein LLM
         tm = self._match_timer_fastpath(text)
         if tm:
@@ -2646,6 +3041,9 @@ class MainWindow(QMainWindow):
         dv = self._match_discord_voice_fastpath(text)
         if dv:
             def _discord_work():
+                denial = self.registry.tier_denial(2, "gui")
+                if denial is not None:
+                    return False, denial, denial[:200]
                 try:
                     from jarvis.tools.web_actions import discord_voice
                     ok, msg = discord_voice(dv)
@@ -2677,11 +3075,15 @@ class MainWindow(QMainWindow):
             kategorie, zeitraum = mf
             def _media_work():
                 try:
-                    from jarvis.tools.latest_item import open_media_at
-                    ok, msg = open_media_at(kategorie, zeitraum)
+                    ok, msg = self._open_media_fastpath(kategorie, zeitraum)
                 except Exception as exc:
                     ok, msg = False, f"Media-Fehler: {exc}"
-                speak = msg[:220] if ok else "Das habe ich leider nicht gefunden."
+                if ok:
+                    speak = msg[:220]
+                elif "gesperrt" in msg or "Jarvis-Rechte" in msg:
+                    speak = msg[:220]
+                else:
+                    speak = "Das habe ich leider nicht gefunden."
                 return ok, msg, speak
             self._run_fastpath_async("jarvis-fastpath-media", _media_work)
             return
@@ -2713,16 +3115,51 @@ class MainWindow(QMainWindow):
         # Zuruecksetzen des Antwort-Events uebernimmt der VoiceController.
         self._fastpath_busy = False
         self.send_button.setEnabled(True)
-        self._answer_pending = True
-        self.agent.submit(text)
+        self._begin_turn()
+        self.agent.submit(text, source="gui", origin="pc-stt")
+
+    def _last_assistant_offered_clip_open(self) -> bool:
+        """True, wenn die letzte Antwort das Oeffnen eines Clips angeboten hat."""
+        history = getattr(self.agent, "history", []) or []
+        for msg in reversed(history[-6:]):
+            if not isinstance(msg, dict) or msg.get("role") != "assistant":
+                continue
+            content = msg.get("content")
+            if not isinstance(content, str):
+                continue
+            text = content.strip()
+            if not text or text.startswith("{"):
+                continue
+            low = text.lower()
+            return ("clip" in low and any(
+                w in low for w in ("\u00f6ffnen", "oeffnen", "offnen", "open",
+                                   "zeigen", "\u00f6ffne")))
+        return False
+
+    def _is_clip_open_followup(self, text: str) -> bool:
+        """"(Ey,) ja, oeffne den mal" nach der Clip-Rueckfrage -> Clip oeffnen."""
+        t = (text or "").strip()
+        if not t or len(t) > 80:
+            return False
+        if not (self._CLIP_OPEN_FOLLOWUP_RE.match(t)
+                or self._CLIP_OPEN_YES_RE.match(t)):
+            return False
+        return self._last_assistant_offered_clip_open()
 
     def _on_voice_state(self, state: str) -> None:
         self._voice_state = state
         if state == "listening":
+            # Erst eine echte Aufnahme beweist, dass das Mikrofon laeuft.
+            # "standby" wird schon vor gate.start() gemeldet; ein dort
+            # sterbender Thread wuerde sonst immer wieder nach 1 s starten.
+            self._voice_restart_attempts = 0
+        if state == "listening":
             self._cancel_stt_idle_unload()
             self._orb_flags["listening"] = True
             self._orb_flags["thinking"] = False
-            self._set_status("\U0001f3a4 H\u00f6re zu ... (kurz schweigen zum Senden)")
+            # Kurz halten: die Status-Zeile oben wird gross geschrieben und
+            # sonst abgeschnitten.
+            self._set_status("\U0001f3a4 H\u00f6re zu \u2026")
         elif state == "transcribing":
             self._cancel_stt_idle_unload()
             self._orb_flags["thinking"] = True
@@ -2767,11 +3204,24 @@ class MainWindow(QMainWindow):
             return
 
         def _work() -> None:
+            # Zwischen Thread-Start und Laden kann auf API umgeschaltet
+            # worden sein: dann darf der lokale Server nicht starten.
+            if not bool(getattr(self.settings, "is_local_mode", False)):
+                log.debug("Vorladen abgebrochen: API-Modus aktiv.")
+                return
             log.info("Lokales Modell wird vorgeladen (%s).", reason or "Start")
             try:
                 server.ensure_ready()
             except Exception as exc:
                 log.warning("Vorladen fehlgeschlagen: %s", exc)
+                return
+            if not bool(getattr(self.settings, "is_local_mode", False)):
+                # Waehrend des Ladens auf API umgeschaltet: Server wieder aus.
+                try:
+                    stop_local_server()
+                except Exception:
+                    log.debug("Stoppen nach Moduswechsel fehlgeschlagen",
+                              exc_info=True)
 
         threading.Thread(target=_work, daemon=True,
                          name="jarvis-local-prewarm").start()
@@ -2801,7 +3251,7 @@ class MainWindow(QMainWindow):
         self._set_status("\U0001f916 Ja? Ich h\u00f6re zu ...")
         # Liegt das Hauptfenster im Tray, ploppt das Mini-Widget unten rechts
         # auf - so sieht man am Rand der Taskleiste, dass Jarvis zuhoert.
-        if not self.isVisible():
+        if not self.isVisible() and not getattr(self, "_headless", False):
             self._popup_quick_hud("\U0001f916 Ja? Ich h\u00f6re zu ...")
 
     def _poll_ack_sound(self) -> None:
@@ -2836,6 +3286,17 @@ class MainWindow(QMainWindow):
         # Merken: folgender Transkript-Text ("stop") gehoert zu dieser
         # Unterbrechung und soll auch nach dem Stoppen noch erkannt werden.
         self._last_barge_in_ts = time.monotonic()
+        # Oberflaeche sofort wieder auf "hoert zu" (nicht BEREIT/SPRICHT),
+        # waehrend der VoiceController den Nachlauf aufnimmt.
+        try:
+            if self.voice.is_listening():
+                self._voice_state = "listening"
+                self._orb_flags["listening"] = True
+                self._orb_flags["thinking"] = False
+                self._orb_flags["speaking"] = False
+                self._update_orb_state()
+        except Exception:
+            pass
         self.chat.add_system_message("\u270b Unterbrochen \u2013 ich h\u00f6re zu.")
         self._set_status("\U0001f3a4 H\u00f6re zu ...")
 
@@ -2850,15 +3311,29 @@ class MainWindow(QMainWindow):
         self.chat.add_system_message(message, error=True)
         self._set_status("Fehler")
         self._reset_listen_buttons()
-        self.voice_toggle.setToolTip("Sprachsteuerung starten")
+        if not self._voice_wanted:
+            self.voice_toggle.setToolTip("Sprachsteuerung starten")
 
     def _reset_listen_buttons(self) -> None:
-        self.voice.answer_done_event.set()
-        for button in (self.mic_button, self.voice_toggle):
-            button.blockSignals(True)
-            button.setChecked(False)
-            button.blockSignals(False)
-        self.voice_toggle.setToolTip("Sprachsteuerung starten")
+        # Der Mikrofonknopf ist immer nur eine Aktion. Der Dauer-Schalter
+        # bleibt an, wenn der Nutzer ihn nicht selbst ausgeschaltet hat.
+        self.mic_button.blockSignals(True)
+        self.mic_button.setChecked(False)
+        self.mic_button.blockSignals(False)
+        if not self._voice_wanted:
+            self.voice_toggle.blockSignals(True)
+            self.voice_toggle.setChecked(False)
+            self.voice_toggle.blockSignals(False)
+            self.voice_toggle.setToolTip("Sprachsteuerung starten")
+        else:
+            # Der Wunsch bleibt an: Schalter sichtbar an lassen und neu
+            # starten, auch wenn der Thread vorher schon endete.
+            self.voice_toggle.blockSignals(True)
+            self.voice_toggle.setChecked(True)
+            self.voice_toggle.blockSignals(False)
+            self.voice_toggle.setToolTip("Sprachsteuerung stoppen")
+            self._schedule_voice_restart()
+        self._sync_tray_voice()
         self._schedule_stt_idle_unload()
         if getattr(self, "_restart_voice_after_stop", False):
             self._restart_voice_after_stop = False
@@ -2874,6 +3349,11 @@ class MainWindow(QMainWindow):
                 and getattr(self.agent, "last_source", "") == "satellite"):
             # Antwort wurde von einem Laptop-Satelliten angefordert und
             # dort gesprochen -> Haupt-PC schonen.
+            QTimer.singleShot(0, self._signal_answer_done)
+            return
+        if (getattr(self, "_call_active", False)
+                or getattr(self.agent, "last_source", "") == "call"):
+            # Live-Anruf: Sprachausgabe laeuft zur Handy-App, kein PC-TTS.
             QTimer.singleShot(0, self._signal_answer_done)
             return
         if not self.settings.tts_enabled or not text.strip():
@@ -2901,7 +3381,11 @@ class MainWindow(QMainWindow):
             self.voice.clear_spoken_text()
             # "spricht" nicht stehen lassen: sonst bliebe die Statuszeile oben
             # nach einer getippten Antwort fuer immer bei "SPRICHT ...".
-            self._voice_state = ("standby" if self._voice_active() else "off")
+            # Meldet der VoiceController bereits "listening" (Barge-In oder
+            # Nachfrage nach der Antwort), darf das TTS-Ende das nicht auf
+            # "Bereit" zuruecksetzen - sonst steht die Anzeige lange auf BEREIT.
+            if self._voice_state != "listening":
+                self._voice_state = ("standby" if self._voice_active() else "off")
             self._set_status(self._base_status)
             # Antwort vollstaendig abgespielt -> jetzt erst 6-s-Timer starten.
             self._signal_answer_done()
@@ -2960,7 +3444,7 @@ class MainWindow(QMainWindow):
 
     def _apply_piper_voice(self, voice_name: str) -> None:
         try:
-            from jarvis.tts.piper_tts import PiperTTS
+            from jarvis.tts.piper_voice import PiperTTS
             self.piper = PiperTTS(
                 piper_dir(),
                 voice_name=voice_name,
@@ -2988,6 +3472,7 @@ class MainWindow(QMainWindow):
                 device=self.settings.whisper_device,
                 compute_type=self.settings.whisper_compute,
                 allow_downloads=self.settings.allow_downloads,
+                cpu_threads=4,
                 **self._stt_cloud_kwargs(),
             )
             self.voice._transcriber = self.transcriber
@@ -3048,28 +3533,41 @@ class MainWindow(QMainWindow):
             elif command == "clear_history":
                 self._clear_conversation()
             elif command == "stop":
+                if getattr(self.voice, "_manual_once", False):
+                    # Laufende Einzelaufnahme aus Tray/Web wirklich abbrechen.
+                    self.voice.stop_listening()
                 self._handle_stop_command("stopp")
             elif command == "set_voice":
                 self._set_desktop_voice(bool(payload))
+            elif command == "listen_once":
+                # "Jetzt zuhoeren" aus Tray/Web: dieselbe Aufnahme wie der
+                # Mikrofonknopf, ohne den Dauerbetrieb zu beenden.
+                self.voice.request_once()
             elif command == "apply_settings":
                 self._apply_desktop_settings(dict(payload or {}))
         except Exception:
             log.exception("Desktop-Befehl %s fehlgeschlagen", command)
 
     def _set_desktop_voice(self, enabled: bool) -> None:
-        """Schaltet die dauerhafte Sprachsteuerung aus der Tauri-Leiste."""
+        """Schaltet die dauerhafte Sprachsteuerung aus Tray/Web."""
+        self._voice_wanted = bool(enabled)
         if enabled:
-            if not self.voice_toggle.isChecked():
-                self.voice_toggle.setChecked(True)
-            elif not self.voice.is_listening():
-                self.voice.start_continuous()
+            self.voice_toggle.blockSignals(True)
+            self.voice_toggle.setChecked(True)
+            self.voice_toggle.blockSignals(False)
             self.voice_toggle.setToolTip("Sprachsteuerung stoppen")
+            self.voice.start_continuous()
         else:
-            if self.voice_toggle.isChecked():
-                self.voice_toggle.setChecked(False)
-            else:
-                self.voice.stop_listening()
+            timer = getattr(self, "_voice_restart_timer", None)
+            if timer is not None:
+                timer.stop()
+            self._voice_restart_attempts = 0
+            self.voice_toggle.blockSignals(True)
+            self.voice_toggle.setChecked(False)
+            self.voice_toggle.blockSignals(False)
             self.voice_toggle.setToolTip("Sprachsteuerung starten")
+            self.voice.stop_listening()
+        self._sync_tray_voice()
 
     def _apply_desktop_settings(self, values: dict) -> None:
         """Uebernimmt Einstellungen aus der Tauri-UI ohne den Qt-Dialog."""
@@ -3101,6 +3599,7 @@ class MainWindow(QMainWindow):
 
         self.settings.update(**edited)
         self.settings.save()
+        self._apply_stt_cloud_config()
 
         # Client/Registry nach Modell- oder API-Aenderungen neu aufbauen.
         self.client = self._make_client()
@@ -3177,6 +3676,7 @@ class MainWindow(QMainWindow):
         }
         self.settings.update(**edited)
         self.settings.save()
+        self._apply_stt_cloud_config()
 
         self.client = self._make_client()
         self.agent.client = self.client

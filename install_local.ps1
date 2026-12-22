@@ -41,8 +41,13 @@ $launcher = Join-Path $Target "Jarvis.exe"
 $launcherSize = if (Test-Path $launcher) { (Get-Item $launcher).Length } else { 0 }
 if (Test-Path $tauri) {
     # Neue Tauri-EXE uebernehmen, wenn sie sich unterscheidet.
+    # Vergleich per Hash: zwei Builds koennen exakt gleich gross sein und
+    # trotzdem anderen Code enthalten (nur eine URL geaendert) - mit dem
+    # reinen Groessenvergleich blieb dann die alte EXE liegen.
     $newSize = (Get-Item $tauri).Length
-    if ($launcherSize -ne $newSize) {
+    $newHash = (Get-FileHash $tauri -Algorithm SHA256).Hash
+    $oldHash = if ($launcherSize -gt 0) { (Get-FileHash $launcher -Algorithm SHA256).Hash } else { "" }
+    if ($newHash -ne $oldHash) {
         Copy-Item $tauri $launcher -Force
         Write-Host "  Tauri-Starter aktualisiert ($newSize Bytes)."
     } else {

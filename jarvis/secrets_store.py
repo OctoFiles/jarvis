@@ -8,10 +8,15 @@ Nutzer tippt den Key, ``fulfill()`` speichert ihn. Das Modell bekommt nur
 "gespeichert" zurueck - niemals den Wert. Lesen kann ihn ausschliesslich
 Werkzeug-Code (``get``).
 
-Ablage: <JarvisData>/secrets.json (nur fuer den angemeldeten Windows-Nutzer,
+Ablage: <JarvisData>/secrets.json (nur fuer den angemeldeten Benutzer,
 Datei wird auf 0600 gesetzt). Klartext ist hier bewusst: ein lokal laufender
 Assistent mit Vollzugriff auf den PC gewinnt durch Verschluesselung im selben
 Prozess nichts, verliert aber die Nachvollziehbarkeit.
+
+Mitwandernde Sicherung: jarvis/secrets_backup.json (gitignoriert, weil das
+GitHub-Repo oeffentlich ist). Im Entwicklungsbetrieb werden Aenderungen
+automatisch gespiegelt; auf einem frischen PC werden fehlende Eintraege aus
+der Sicherung wiederhergestellt (siehe jarvis/code_backup.py).
 """
 from __future__ import annotations
 
@@ -22,6 +27,7 @@ import threading
 import time
 from typing import Dict, List, Optional
 
+from jarvis import code_backup
 from jarvis.config.settings import data_dir
 from jarvis.utils.logger import log
 
@@ -74,6 +80,69 @@ def _write_json(path: str, data: dict) -> bool:
         return False
 
 
+def _code_backup_path() -> str:
+    """Ablage der Zugangs-Sicherung, die mit dem Projekt wandert."""
+    return code_backup.backup_path("secrets_backup.json")
+
+
+def _backup_active() -> bool:
+    """Nur den echten Datenordner spiegeln - nie Tests oder Temp-Ordner."""
+    return code_backup.active(data_dir())
+
+
+def _clean_secrets(data: dict) -> Dict[str, str]:
+    result: Dict[str, str] = {}
+    if not isinstance(data, dict):
+        return result
+    for key, value in data.items():
+        if not valid_name(str(key)) or not isinstance(value, str):
+            continue
+        value = value.strip()
+        if value:
+            result[str(key)] = value
+    return result
+
+
+def _write_code_backup(data: dict) -> bool:
+    if not _backup_active():
+        return False
+    path = _code_backup_path()
+    if code_backup.write(path, data, sort_keys=True):
+        return True
+    log.warning("Zugangs-Sicherung konnte nicht geschrieben werden: %s", path)
+    return False
+
+
+def sync_code_backup() -> None:
+    """Gleicht Tresor und mitwandernde Sicherung ab.
+
+    Fehlende Werte werden in beide Richtungen ergaenzt (ein frischer Login im
+    Tresor hat Vorrang). So wandert der Google-Login auf einen anderen PC mit
+    und ein leerer Tresor ist nach dem Start wieder gefuellt.
+    """
+    if not _backup_active():
+        return
+    live_path = _secrets_path()
+    backup_path = _code_backup_path()
+    with _LOCK:
+        live = _clean_secrets(_read_json(live_path))
+        backup = _clean_secrets(_read_json(backup_path))
+        if not backup and not live:
+            return
+        merged = dict(backup)
+        merged.update(live)
+        live_new = dict(live)
+        for key, value in merged.items():
+            if not live_new.get(key):
+                live_new[key] = value
+        if live_new != live:
+            _write_json(live_path, live_new)
+            log.info("Zugangsdaten aus der Code-Sicherung ergaenzt (%d Eintraege)",
+                     len(live_new) - len(live))
+        if merged != backup:
+            _write_code_backup(merged)
+
+
 # ---------------------------------------------------------------------------
 # Werte
 # ---------------------------------------------------------------------------
@@ -104,6 +173,11 @@ def set_value(name: str, value: str) -> bool:
         data = _read_json(_secrets_path())
         data[key] = value
         ok = _write_json(_secrets_path(), data)
+        if ok and _backup_active():
+            backup = _clean_secrets(_read_json(_code_backup_path()))
+            if backup.get(key) != value:
+                backup[key] = value
+                _write_code_backup(backup)
     if ok:
         # Ein gesetztes Geheimnis erfuellt automatisch eine offene Anfrage.
         _PENDING.pop(key, None)
@@ -116,10 +190,18 @@ def delete(name: str) -> bool:
     key = str(name or "").strip()
     with _LOCK:
         data = _read_json(_secrets_path())
-        if key not in data:
-            return False
-        data.pop(key, None)
-        return _write_json(_secrets_path(), data)
+        in_live = key in data
+        ok = False
+        if in_live:
+            data.pop(key, None)
+            ok = _write_json(_secrets_path(), data)
+        removed_backup = False
+        if _backup_active():
+            backup = _clean_secrets(_read_json(_code_backup_path()))
+            if key in backup:
+                backup.pop(key, None)
+                removed_backup = _write_code_backup(backup)
+        return bool((in_live and ok) or removed_backup)
 
 
 def names() -> List[str]:
@@ -203,3 +285,4 @@ def pending_count() -> int:
 
 
 _load_requests()
+sync_code_backup()

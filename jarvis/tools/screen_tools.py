@@ -1,18 +1,23 @@
-"""Screenshot, Bildschirm-OCR, Zwischenablage und aktives Fenster."""
+"""Screenshot, Bildschirm-OCR, Zwischenablage und aktives Fenster.
+
+Windows: mss, WMI/Twinkle Tray, pygetwindow.
+Linux (Nobara/CachyOS): spectacle (KDE/Wayland), grim/scrot, brightnessctl/
+sysfs/ddcutil, KWin/xdotool fuer Fenster - siehe platform_compat.
+"""
 from __future__ import annotations
 
 import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from datetime import datetime
 from typing import Optional, Tuple
 
-import mss
-import pyperclip
-
 from jarvis.config.settings import screenshots_dir
+from jarvis.utils import platform_compat
+from jarvis.utils.screen_capture import ScreenCaptureError
 from jarvis.utils.helpers import LazyModule
 from jarvis.utils.logger import log
 
@@ -75,7 +80,9 @@ def _wmi_set_brightness(level: int) -> bool:
 
 
 def get_brightness() -> Tuple[bool, str]:
-    """Liest die Bildschirmhelligkeit aller Monitore via WMI (0-100%)."""
+    """Liest die Bildschirmhelligkeit (0-100%) je Monitor."""
+    if platform_compat.IS_LINUX:
+        return platform_compat.describe_brightness()
     level = _wmi_brightness()
     if level is None:
         return False, (
@@ -126,9 +133,11 @@ def _ensure_twinkletray_running(exe: str) -> None:
         log.warning("Twinkle Tray konnte nicht gestartet werden: %s", exc)
 
 
-def set_brightness(level: int) -> Tuple[bool, str]:
-    """Setzt die Helligkeit aller Monitore (0-100) ueber WMI; Fallback Twinkle Tray."""
+def set_brightness(level: int, monitor: str = "") -> Tuple[bool, str]:
+    """Setzt die Helligkeit (0-100); monitor filtert einen Bildschirm."""
     level = max(0, min(100, int(level)))
+    if platform_compat.IS_LINUX:
+        return platform_compat.set_brightness(level, display=monitor)
     if _wmi_set_brightness(level):
         return True, f"Bildschirmhelligkeit (WMI) auf {level}% gesetzt."
     exe = _find_twinkletray_exe()
@@ -151,9 +160,11 @@ def set_brightness(level: int) -> Tuple[bool, str]:
         return False, f"Helligkeit konnte nicht gesetzt werden: {exc}"
 
 
-def adjust_brightness(delta: int) -> Tuple[bool, str]:
-    """Aendert die Helligkeit relativ (+/- Prozent) ueber WMI; Fallback Twinkle Tray."""
+def adjust_brightness(delta: int, monitor: str = "") -> Tuple[bool, str]:
+    """Aendert die Helligkeit relativ (+/- Prozent); monitor filtert einen Bildschirm."""
     delta = int(delta)
+    if platform_compat.IS_LINUX:
+        return platform_compat.change_brightness(delta, display=monitor)
     current = _wmi_brightness()
     if current is not None:
         new_level = max(0, min(100, current + delta))
@@ -181,7 +192,92 @@ def adjust_brightness(delta: int) -> Tuple[bool, str]:
         return False, f"Helligkeit konnte nicht angepasst werden: {exc}"
 
 
-def take_screenshot() -> Tuple[bool, str]:
+def _ordered_monitors():
+    """Bildschirme in der Reihenfolge 1 = Hauptbildschirm, 2 = zweiter ..."""
+    if platform_compat.IS_LINUX:
+        monitors = platform_compat.list_monitors()
+    else:
+        try:
+            from jarvis.tools import system_tools
+
+            monitors = system_tools._list_monitors()
+        except Exception:
+            monitors = []
+    return sorted(
+        monitors,
+        key=lambda m: (not bool(m.get("is_primary")),
+                       int(m.get("left", 0)), int(m.get("top", 0))),
+    )
+
+
+def _monitor_index(monitor) -> Optional[int]:
+    """Wandelt '1', '2', 'Bildschirm 2', 'zweiter' usw. in 1-basiert um."""
+    if monitor is None or str(monitor).strip() == "":
+        return None
+    from jarvis.tools.system_tools import _monitor_number
+
+    number = _monitor_number(monitor)
+    if number is None:
+        raise ValueError(
+            f"Bildschirm '{monitor}' nicht verstanden. Bitte 1 (Haupt) "
+            "oder 2 (zweiter Bildschirm) angeben.")
+    return number
+
+
+def capture_monitor_image(monitor):
+    """Erstellt ein PIL-Bild von genau einem Bildschirm (1 = Hauptbildschirm)."""
+    from PIL import Image
+
+    number = _monitor_index(monitor)
+    if number is None:
+        return grab_screen_image()
+    monitors = _ordered_monitors()
+    if not monitors:
+        raise ScreenCaptureError("Keine Bildschirme gefunden.")
+    if not 1 <= number <= len(monitors):
+        raise ScreenCaptureError(
+            f"Bildschirm {number} nicht gefunden ({len(monitors)} vorhanden).")
+    mon = monitors[number - 1]
+    if platform_compat.IS_LINUX:
+        from jarvis.utils import screen_capture
+
+        full = screen_capture.capture_rgb_image()
+        bbox_left = min(int(m.get("left", 0)) for m in monitors)
+        bbox_top = min(int(m.get("top", 0)) for m in monitors)
+        bbox_right = max(int(m.get("left", 0)) + int(m.get("width", 0))
+                         for m in monitors)
+        bbox_bottom = max(int(m.get("top", 0)) + int(m.get("height", 0))
+                          for m in monitors)
+        bbox_w = bbox_right - bbox_left
+        bbox_h = bbox_bottom - bbox_top
+        sx = full.width / float(max(1, bbox_w))
+        sy = full.height / float(max(1, bbox_h))
+        left = int(round((int(mon.get("left", 0)) - bbox_left) * sx))
+        top = int(round((int(mon.get("top", 0)) - bbox_top) * sy))
+        right = int(round((int(mon.get("left", 0)) - bbox_left
+                           + int(mon.get("width", 0))) * sx))
+        bottom = int(round((int(mon.get("top", 0)) - bbox_top
+                            + int(mon.get("height", 0))) * sy))
+        return full.crop((left, top, right, bottom)).convert("RGB")
+    import mss
+
+    with mss.mss() as sct:
+        target = None
+        left = int(mon.get("left", 0))
+        top = int(mon.get("top", 0))
+        for entry in sct.monitors[1:]:
+            if int(entry.get("left", 0)) == left and int(entry.get("top", 0)) == top:
+                target = entry
+                break
+        if target is None and number < len(sct.monitors):
+            target = sct.monitors[number]
+        if target is None:
+            raise ScreenCaptureError("Bildschirm nicht aufnehmbar.")
+        shot = sct.grab(target)
+    return Image.frombytes("RGB", shot.size, shot.rgb)
+
+
+def take_screenshot(monitor=None) -> Tuple[bool, str]:
     # Screenshots landen in den Medal-Thumbnails (Fallback: Screenshot-Ordner).
     from jarvis.config.settings import medal_thumbnails_dir
     folder = screenshots_dir()
@@ -190,23 +286,57 @@ def take_screenshot() -> Tuple[bool, str]:
         folder = medal_thumbnails_dir()
     except OSError:
         pass
-    path = os.path.join(folder, f"screenshot_{datetime.now():%Y%m%d_%H%M%S}.png")
     try:
-        with mss.mss() as sct:
-            monitor = sct.monitors[1]
-            shot = sct.grab(monitor)
-            mss.tools.to_png(shot.rgb, shot.size, output=path)
+        number = _monitor_index(monitor)
+    except ValueError as exc:
+        return False, str(exc)
+    suffix = f"_bildschirm{number}" if number else ""
+    path = os.path.join(
+        folder, f"screenshot{suffix}_{datetime.now():%Y%m%d_%H%M%S_%f}.png")
+    try:
+        if number is not None:
+            image = capture_monitor_image(number)
+            image.save(path, "PNG")
+        elif not platform_compat.grab_screen_to_file(path):
+            return False, ("Screenshot fehlgeschlagen. "
+                           + platform_compat.screenshot_hint())
         from jarvis.tools import latest_item
         latest_item.remember_item(os.path.basename(path), path)
-        return True, f"Screenshot wurde gespeichert: {path}"
+        label = f" (Bildschirm {number})" if number else ""
+        return True, f"Screenshot{label} wurde gespeichert: {path}"
     except Exception as exc:
         log.exception("Screenshot fehlgeschlagen")
         return False, f"Screenshot fehlgeschlagen: {exc}"
 
 
-def grab_screen_image():
-    """Erstellt ein PIL-Bild des Hauptbildschirms."""
+def grab_screen_image(monitor=None):
+    """Erstellt ein PIL-Bild des gesamten Desktops oder eines Bildschirms."""
     from PIL import Image
+
+    if monitor is not None and str(monitor).strip() != "":
+        return capture_monitor_image(monitor)
+    if platform_compat.IS_LINUX:
+        # Schneller Weg: KWin-ScreenShot2 (ca. 10 ms) statt spectacle (~0,7 s).
+        try:
+            from jarvis.utils import screen_capture
+
+            return screen_capture.capture_png_image()
+        except Exception as exc:
+            log.debug("Schneller Bildschirm-Grab fehlgeschlagen: %s", exc)
+        fd, path = tempfile.mkstemp(prefix="jarvis_screen_", suffix=".png")
+        os.close(fd)
+        try:
+            if not platform_compat.grab_screen_to_file(path):
+                raise OSError("Screenshot fehlgeschlagen")
+            with Image.open(path) as image:
+                return image.convert("RGB")
+        finally:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+    import mss
 
     with mss.mss() as sct:
         monitor = sct.monitors[1]
@@ -236,7 +366,39 @@ def _local_vision_describe(path: str, question: str) -> str:
     return local_server.vision_answer(settings, data_url, prompt)
 
 
-def capture_for_vision(question: str = "") -> Tuple[bool, str]:
+def _vision_coordinate_note(original_size, sent_size) -> str:
+    """Hinweis auf den Skalierungsfaktor zwischen Screenshot und Bildschirm.
+
+    Idee/Quelle: agent-sh/computer-use-linux (Commit 56785f2),
+    ``src/screenshot.rs`` (ScreenshotCapture): Bildgroesse und urspruengliche
+    Koordinaten-/Bildschirmgroesse samt ``scale``/``resized`` getrennt melden,
+    damit das Modell Klick-Koordinaten auf den echten Bildschirm zurueckrechnet.
+    Hier eigene, kleine Umsetzung ohne neue Abhaengigkeiten. Gilt absichtlich
+    nur fuer Vollbild-Aufnahmen: Bei einzelnen Monitoren fehlt der Monitor-Offset
+    in den globalen pc_control-Koordinaten, ein reiner Faktor-Hinweis waere dort
+    irrefuehrend.
+    """
+    try:
+        ow, oh = int(original_size[0]), int(original_size[1])
+        iw, ih = int(sent_size[0]), int(sent_size[1])
+    except (TypeError, ValueError, IndexError):
+        return ""
+    if min(ow, oh, iw, ih) <= 0 or (ow, oh) == (iw, ih):
+        return ""
+    sx = ow / float(iw)
+    sy = oh / float(ih)
+    if abs(sx - sy) <= 0.01:
+        factor = f"Faktor {sx:.2f}"
+    else:
+        factor = f"Faktor {sx:.2f}x / {sy:.2f}y"
+    return (
+        f"Hinweis: Das Bild wurde von {ow}x{oh} auf {iw}x{ih} px verkleinert "
+        f"({factor}). Klick-Koordinaten fuer pc_control in echten "
+        "Bildschirm-Pixeln angeben (Bildkoordinate * Faktor)."
+    )
+
+
+def capture_for_vision(question: str = "", monitor=None) -> Tuple[bool, str]:
     """Screenshot fuer das Vision-Modell verkleinern und als Marker zurueckgeben.
 
     Der Agent ersetzt den Marker durch eine Multimodal-Nachricht (Base64-Bild),
@@ -245,10 +407,11 @@ def capture_for_vision(question: str = "") -> Tuple[bool, str]:
     die Antwort kommt als normaler Text zurueck.
     """
     try:
-        image = grab_screen_image()
+        image = grab_screen_image(monitor)
     except Exception as exc:
         return False, f"Screenshot fehlgeschlagen: {exc}"
     try:
+        original_size = image.size
         # Fuer Vision-Modelle auf max. ~1152 px Breite skalieren (schneller,
         # weniger Tokens, bleibt gut lesbar).
         max_width = 1152
@@ -256,7 +419,7 @@ def capture_for_vision(question: str = "") -> Tuple[bool, str]:
             ratio = max_width / float(image.width)
             image = image.resize((max_width, int(image.height * ratio)))
         path = os.path.join(
-            screenshots_dir(), f"vision_{datetime.now():%Y%m%d_%H%M%S}.jpg"
+            screenshots_dir(), f"vision_{datetime.now():%Y%m%d_%H%M%S_%f}.jpg"
         )
         # Auch Vision-Screenshots gehoeren in die Medal-Thumbnails.
         try:
@@ -264,7 +427,7 @@ def capture_for_vision(question: str = "") -> Tuple[bool, str]:
             os.makedirs(medal_thumbnails_dir(), exist_ok=True)
             path = os.path.join(
                 medal_thumbnails_dir(),
-                f"vision_{datetime.now():%Y%m%d_%H%M%S}.jpg")
+                f"vision_{datetime.now():%Y%m%d_%H%M%S_%f}.jpg")
         except OSError:
             pass
         image.save(path, "JPEG", quality=80)
@@ -293,6 +456,11 @@ def capture_for_vision(question: str = "") -> Tuple[bool, str]:
                 return True, ("Ich konnte den Bildschirm gerade nicht ansehen "
                               "(Bild-Modell nicht bereit). Bitte gleich nochmal fragen.")
 
+        is_full_desktop = monitor is None or str(monitor).strip() == ""
+        note = (_vision_coordinate_note(original_size, image.size)
+                if is_full_desktop else "")
+        if note:
+            q = f"{q}\n{note}"
         return True, f"[VISION_IMAGE] {path}\n{q}"
     except Exception as exc:
         log.exception("Vision-Screenshot fehlgeschlagen")
@@ -327,10 +495,14 @@ def read_screen_text(ocr_reader) -> Tuple[bool, str]:
 
 
 def read_clipboard() -> Tuple[bool, str]:
-    try:
-        text = pyperclip.paste()
-    except Exception as exc:
-        return False, f"Zwischenablage nicht verfuegbar: {exc}"
+    text = platform_compat.read_clipboard()
+    if text is None:
+        return False, (
+            "Zwischenablage nicht verfuegbar. "
+            + platform_compat.install_hint(
+                {"fedora": "wl-clipboard", "arch": "wl-clipboard",
+                 "debian": "wl-clipboard"})
+        )
     if not text or not text.strip():
         return True, "(Die Zwischenablage ist leer.)"
     text = text.strip()
@@ -341,17 +513,21 @@ def read_clipboard() -> Tuple[bool, str]:
 
 def copy_text(text: str) -> Tuple[bool, str]:
     """Kopiert Text in die Zwischenablage."""
-    try:
-        import pyperclip
-
-        pyperclip.copy(str(text or ""))
+    if platform_compat.copy_to_clipboard(str(text or "")):
         preview = str(text or "")[:120]
         return True, f"In die Zwischenablage kopiert: {preview!r}"
-    except Exception as exc:  # noqa: BLE001
-        return False, f"Kopieren fehlgeschlagen: {exc}"
+    return False, (
+        "Kopieren fehlgeschlagen (keine Zwischenablage erreichbar). "
+        + platform_compat.install_hint(
+            {"fedora": "wl-clipboard", "arch": "wl-clipboard",
+             "debian": "wl-clipboard"})
+    )
 
 
 def active_window_title() -> Tuple[bool, str]:
+    if platform_compat.IS_LINUX:
+        title = platform_compat.active_window_title()
+        return True, title if title else "(unbekanntes Fenster)"
     try:
         import pygetwindow as gw
 

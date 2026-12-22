@@ -117,9 +117,8 @@ _DEFAULTS: Dict[str, List[Dict[str, Any]]] = {
         {"tool": "open_app", "args": {"name": "Brave"}},
         {"tool": "open_url", "args": {"url": "https://www.youtube.com"}},
         {"tool": "move_windows_to_monitor", "args": {"von": 1, "nach": 2}},
-        {"tool": "start_program", "args": {
-            "program": "shutdown.exe",
-            "arguments": "/s /t 7200"}},
+        {"tool": "power_action", "args": {
+            "action": "shutdown", "delay_min": 120}},
     ],
     "gaming": [
         {"tool": "set_brightness", "args": {"level": 100}},
@@ -135,7 +134,7 @@ _DEFAULTS: Dict[str, List[Dict[str, Any]]] = {
     ],
     "arbeit": [
         {"tool": "open_app", "args": {"name": "Chrome"}},
-        {"tool": "open_path", "args": {"path": "%USERPROFILE%\\Documents"}},
+        {"tool": "open_path", "args": {"path": "~"}},
         {"tool": "set_system_volume", "args": {"volume": 25}},
     ],
     "party": [
@@ -223,11 +222,11 @@ def create_preset(name: str) -> Tuple[bool, str]:
 
 
 def delete_preset(name: str) -> Tuple[bool, str]:
-    n = normalize_name(name)
     with _LOCK:
         alle = _load_all()
+        n = lookup_key(name, alle)
         if n not in _user_presets(alle):
-            return False, f"Preset '{n}' existiert nicht."
+            return False, f"Preset '{name}' existiert nicht."
         del alle[n]
         meta = _load_meta(alle)
         if is_default(n):
@@ -242,10 +241,15 @@ def delete_preset(name: str) -> Tuple[bool, str]:
 
 
 def add_to_preset(name: str, tool: str, arguments: str) -> Tuple[bool, str]:
-    """Haengt einen Schritt an. arguments = JSON-Objekt als Text."""
-    n = normalize_name(name)
+    """Haengt einen Schritt an. arguments = JSON-Objekt als Text (oder dict)."""
+    tool_name = str(tool or "").strip()
+    if not tool_name:
+        return False, "Kein Tool-Name angegeben."
     try:
-        args = json.loads(arguments) if str(arguments or "").strip() else {}
+        if isinstance(arguments, dict):
+            args = arguments
+        else:
+            args = json.loads(arguments) if str(arguments or "").strip() else {}
         if not isinstance(args, dict):
             raise ValueError("arguments muss ein JSON-Objekt sein")
     except Exception as exc:
@@ -263,26 +267,37 @@ def add_to_preset(name: str, tool: str, arguments: str) -> Tuple[bool, str]:
     fixed_args = {alias.get(k, k): v for k, v in args.items()}
     with _LOCK:
         alle = _load_all()
+        n = lookup_key(name, alle)
         if n not in _user_presets(alle):
-            return False, f"Preset '{n}' existiert nicht. Erst erstellen."
-        alle[n]["steps"].append({"tool": tool, "args": fixed_args})
-        anzahl = len(alle[n]["steps"])
+            return False, f"Preset '{name}' existiert nicht. Erst erstellen."
+        eintrag = alle[n]
+        if not isinstance(eintrag, dict):
+            eintrag = alle[n] = {"steps": []}
+        steps = eintrag.setdefault("steps", [])
+        if not isinstance(steps, list):
+            steps = eintrag["steps"] = []
+        steps.append({"tool": tool_name, "args": fixed_args})
+        anzahl = len(steps)
         try:
             _save_all(alle)
         except OSError as exc:
             log.exception("Preset-Schritt konnte nicht gespeichert werden")
             return False, f"Schritt konnte nicht gespeichert werden: {exc}"
-    return True, f"Schritt hinzugefuegt: {tool}({fixed_args}) -> '{n}' hat jetzt {anzahl} Schritte."
+    return True, f"Schritt hinzugefuegt: {tool_name}({fixed_args}) -> '{n}' hat jetzt {anzahl} Schritte."
 
 
 def remove_step(name: str, nummer: int) -> Tuple[bool, str]:
-    n = normalize_name(name)
+    try:
+        num = int(nummer)
+    except (TypeError, ValueError):
+        return False, f"Ungueltige Schritt-Nummer '{nummer}' (erwartet eine Zahl ab 1)."
     with _LOCK:
         alle = _load_all()
+        n = lookup_key(name, alle)
         if n not in alle:
-            return False, f"Preset '{n}' existiert nicht."
+            return False, f"Preset '{name}' existiert nicht."
         steps = alle[n].get("steps", [])
-        i = int(nummer) - 1
+        i = num - 1
         if i < 0 or i >= len(steps):
             return False, f"Schritt {nummer} gibt es nicht (1-{len(steps)})."
         weg = steps.pop(i)

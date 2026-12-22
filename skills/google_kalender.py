@@ -184,6 +184,7 @@ def _poll_login(device_code, interval, expires_in):
         })
         if status == 200 and data.get("refresh_token"):
             secrets_store.set_value("GOOGLE_REFRESH_TOKEN", data["refresh_token"])
+            secrets_store.set_value("GOOGLE_SCOPES", SCOPES)
             with _LOCK:
                 _LOGIN.update({"running": False, "until": 0.0, "last": "ok"})
                 _TOKEN_CACHE["access"] = str(data.get("access_token") or "")

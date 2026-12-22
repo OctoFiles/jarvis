@@ -13,6 +13,7 @@ import queue
 import shutil
 import threading
 import time
+from collections import deque
 from typing import Callable, Optional
 
 import numpy as np
@@ -83,9 +84,13 @@ class WakeWordGate:
         self._model = None
         self._model_lock = threading.Lock()
         self._last_trigger = 0.0
+        # Wahr, wenn der letzte Trigger von "Jetzt zuhoeren" kam (ohne
+        # Wake-Word). Die Zweitpruefung auf "Jarvis" wird dann uebersprungen.
+        self.last_trigger_manual = False
         self._capture_rate = SAMPLE_RATE
         self._channels = 1
         self._residual = np.zeros(0, dtype=np.int16)
+        self._callback_frames = 0
         # Diagnose: hoechster Sample-Wert seit dem Oeffnen + Zeitpunkt des
         # letzten echten Signals. Damit erkennt das Gate ein stummes Mikrofon.
         self._peak = 0
@@ -95,6 +100,13 @@ class WakeWordGate:
         self.device_label = ""
         self.signal_ok = False
         self._paused = False
+        # Mitschnitt der letzten Sekunden im Standby: mit ihm kann nach einem
+        # Treffer geprueft werden, ob dort wirklich "Jarvis" gesagt wurde
+        # (Fehltreffer durch Musik/Gerauesche erkennen kein Wort).
+        self._history: "deque[np.ndarray]" = deque(maxlen=40)   # ~3,2 s
+        self._last_wake_audio: Optional["np.ndarray"] = None
+        # Raum-Grundrauschen im Standby (RMS pro 80-ms-Frame, ~4 s).
+        self._ambient: "deque[float]" = deque(maxlen=50)
 
     # ------------------------------------------------------------------
     def _ensure_model_loaded(self) -> None:
@@ -136,6 +148,15 @@ class WakeWordGate:
         return np.clip(samples, -32768, 32767).astype(np.int16)
 
     def _callback(self, indata, frames, time_info, status) -> None:  # noqa: ARG002
+        # PortAudio beendet den Stream, wenn der Callback eine Ausnahme wirft.
+        # Ein Rechenfehler darf das Wake-Gate nicht still abschalten.
+        try:
+            self._process_frames(indata, status)
+        except Exception:
+            log.debug("Wake-Gate Audio-Block fehlgeschlagen", exc_info=True)
+
+    def _process_frames(self, indata, status) -> None:
+        self._callback_frames += 1
         if status:
             log.debug("Wake-Gate Audio-Status: %s", status)
         mono = self._mono_16k(indata)
@@ -162,7 +183,11 @@ class WakeWordGate:
     def _open_device(self, device: Optional[int], verify: bool = True,
                      verify_seconds: float = 0.6) -> bool:
         """Oeffnet einen Audiostream und prueft, ob dort wirklich Ton ankommt."""
-        import sounddevice as sd
+        try:
+            import sounddevice as sd
+        except (ImportError, OSError) as exc:
+            log.debug("Wake-Gate: sounddevice nicht nutzbar (%s)", exc)
+            return False
         last_error = None
         for rate, channels in mic_select.ATTEMPTS:
             try:
@@ -178,6 +203,7 @@ class WakeWordGate:
                 self._channels = channels
                 self._residual = np.zeros(0, dtype=np.int16)
                 self._peak = 0
+                self._callback_frames = 0
                 self._last_signal = time.monotonic()
                 stream.start()
                 self._stream = stream
@@ -190,6 +216,12 @@ class WakeWordGate:
                 if self._peak >= mic_select.SILENCE_PEAK:
                     self.signal_ok = True
                     return True
+                # Stream offen, aber kein einziges Frame angekommen: dieses
+                # Format (Rate/Kanaele) liefert bei dem Geraet nichts. Dann
+                # naechsten Versuch (z.B. 16000/1) probieren statt aufgeben.
+                if self._callback_frames == 0:
+                    self._close_stream()
+                    continue
                 # Geraet liefert nur Quantisierungsrauschen -> naechstes.
                 self._close_stream()
                 return False
@@ -222,8 +254,17 @@ class WakeWordGate:
                     return rank
             return 3
 
+        # Auf Linux zuerst die PipeWire-/ALSA-Standardgeraete ("pipewire",
+        # "default"): sie folgen der Systemstandardquelle (inkl. USB-/BT-Mikro)
+        # und sind zuverlaessig mit dem Mikrofon verbunden. Rohe ALSA-HW-
+        # Geraete koennen stumm sein und kommen danach.
+        def auto_rank(dev: dict) -> tuple:
+            name = str(dev.get("name", "")).strip().lower()
+            preferred = 0 if name in ("pipewire", "default") else 1
+            return (preferred, api_rank(dev))
+
         for dev in sorted((d for d in devices if not d["loopback"]),
-                          key=api_rank):
+                          key=auto_rank):
             if dev in ordered:
                 continue
             ordered.append(dev)
@@ -239,6 +280,14 @@ class WakeWordGate:
         self._ensure_model_loaded()
         candidates = self._candidates()
         if not candidates:
+            try:
+                import sounddevice  # noqa: F401
+            except (ImportError, OSError) as exc:
+                raise WakeGateUnavailableError(
+                    "Mikrofon-Bibliothek nicht nutzbar (sounddevice/PortAudio): "
+                    f"{exc}. Nobara/Fedora: sudo dnf install portaudio, "
+                    "CachyOS/Arch: sudo pacman -S portaudio"
+                ) from exc
             raise WakeGateUnavailableError("Kein Eingabegeraet gefunden")
         # 1. Durchgang: erstes ECHTES Mikrofon mit Signal. Loopback-Geraete
         # (Stereomix) liefern Systemton, aber nie das gesprochene Wake-Word.
@@ -389,6 +438,20 @@ class WakeWordGate:
         except queue.Empty:
             return None
 
+    def last_wake_audio(self) -> Optional["np.ndarray"]:
+        """16-kHz-Int16-Audio der ~3 s bis zum letzten Treffer (oder None)."""
+        return self._last_wake_audio
+
+    def ambient_rms(self) -> float:
+        """Geschaetztes Raum-Grundrauschen (RMS) aus dem Standby."""
+        try:
+            values = list(self._ambient)
+            if len(values) < 8:
+                return 0.0
+            return float(np.percentile(values, 20))
+        except Exception:
+            return 0.0
+
     def score_frame(self, frame: "np.ndarray") -> float:
         """Inferenz des Hotword-Modells auf einem 80-ms-Frame -> Score 0..1."""
         self._ensure_model_loaded()
@@ -403,17 +466,36 @@ class WakeWordGate:
         return max(scores.values()) if scores else 0.0
 
     # ------------------------------------------------------------------
-    def wait_for_trigger(self, should_continue: Callable[[], bool] = lambda: True) -> bool:
+    def wait_for_trigger(self, should_continue: Callable[[], bool] = lambda: True,
+                         force_event: Optional[threading.Event] = None) -> bool:
         """Blockiert im Standby bis zur Detektion (True) oder Abbruch (False).
 
         Verarbeitet ausschliesslich 80-ms-Frames mit dem kleinen Hotword-
-        Modell - kein Whisper, kein LLM, kein Netzwerk.
+        Modell - kein Whisper, kein LLM, kein Netzwerk. ``force_event``
+        startet eine Aufnahme ohne Wake-Word ("Jetzt zuhoeren").
         """
         buffer = np.zeros(0, dtype=np.int16)
         self._ensure_model_loaded()
         self.clear_queue()
+        self._history.clear()
+        self._last_wake_audio = None
         self._last_signal = time.monotonic()
+        self.last_trigger_manual = False
         while should_continue():
+            if force_event is not None and force_event.is_set():
+                force_event.clear()
+                self.last_trigger_manual = True
+                # Alte Frames (Bestaetigungston, Gespraech) nicht mitnehmen.
+                self.clear_queue()
+                self._history.clear()
+                self._last_wake_audio = None
+                self._last_trigger = time.monotonic()
+                try:
+                    self._model.reset()
+                except Exception:
+                    pass
+                log.info("Manuell zuhoeren ausgeloest (ohne Wake-Word)")
+                return True
             now = time.monotonic()
             if not self.signal_ok:
                 # Bekannt stumm: regelmaessig neu suchen, damit ein frisch
@@ -443,12 +525,21 @@ class WakeWordGate:
                 except Exception:
                     log.exception("Wake-Word-Inferenz fehlgeschlagen")
                     continue
+                self._history.append(frame)
+                try:
+                    f = frame.astype(np.float32) / 32768.0
+                    self._ambient.append(float(np.sqrt(np.mean(f * f))))
+                except Exception:
+                    pass
                 score = max(scores.values()) if scores else 0.0
                 now = time.monotonic()
                 if score >= self.threshold and now - self._last_trigger >= REFRACTORY_SECONDS:
                     self._last_trigger = now
                     self._model.reset()
+                    # Audio fuer die Zweitpruefung sichern (vor dem Leeren).
+                    self._last_wake_audio = np.concatenate(list(self._history))
                     log.info("Wake-Word erkannt (Score %.2f, Schwelle %.2f)",
                              score, self.threshold)
+                    self.last_trigger_manual = False
                     return True
         return False

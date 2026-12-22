@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 from PySide6.QtCore import QObject, QThread, Signal
 from PySide6.QtWidgets import QApplication
 
+from jarvis.utils import platform_compat
 from jarvis.utils.logger import log
 
 _URL_RE = re.compile(r"https?://[^\s]+")
@@ -108,9 +109,23 @@ def _clipboard_text() -> str:
 
 
 def _active_window_text() -> str:
+    if not platform_compat.IS_WINDOWS:
+        # uiautomation ist Windows-only. Unter Linux wenigstens den Fenstertitel
+        # liefern, statt immer "Kontext ist leer" zurueckzugeben.
+        try:
+            from jarvis.tools import screen_tools
+            ok, title = screen_tools.active_window_title()
+            if ok and title and title != "(unbekanntes Fenster)":
+                return title
+        except Exception:
+            log.debug("context_pipeline: Fenstertitel nicht lesbar", exc_info=True)
+        return ""
     try:
         import uiautomation as auto  # optional: pip install uiautomation
         ctrl = auto.GetForegroundControl()
+    except ImportError:
+        log.debug("context_pipeline: uiautomation nicht installiert")
+        return ""
     except Exception:
         log.exception("context_pipeline: aktives Fenster nicht lesbar")
         return ""
@@ -149,10 +164,12 @@ def analyze_context(source: str = "active_window") -> tuple:
 
     suggestions = []
     ctype = "short_text"
-    if _URL_RE.search(text):
-        url = _URL_RE.search(text).group(0)
+    url_match = _URL_RE.search(text)
+    if url_match:
+        # Satzzeichen hinter der URL abschneiden ("...siehe https://x.de.").
+        url = url_match.group(0).rstrip(".,;:!?)]}>\"'")
         if "youtube" in urlparse(url).netloc:
-            suggestions.append({"tool": _safe_tool("wiki_summary"),
+            suggestions.append({"tool": _safe_tool("research"),
                                 "hinweis": "YouTube-Video zusammenfassen", "notiz": url})
         else:
             suggestions.append({"tool": _safe_tool("open_url"), "hinweis": "URL oeffnen", "notiz": url})

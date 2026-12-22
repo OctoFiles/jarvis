@@ -15,8 +15,8 @@ import re
 from typing import List, Optional, Tuple
 
 _THINK_BLOCK_RE = re.compile(
-    r"(?:<thinking>|<reasoning>|<Thought>)\s*(.*?)\s*"
-    r"(?:</thinking>|</reasoning>|</Thought>)",
+    r"(?:<thinking>|<reasoning>|<Thought>|\x3cthink\x3e)\s*(.*?)\s*"
+    r"(?:</thinking>|</reasoning>|</Thought>|\x3c/think\x3e)",
     re.DOTALL | re.IGNORECASE,
 )
 _THINK_ALT_RE = re.compile(
@@ -26,8 +26,14 @@ _THINK_ALT_RE = re.compile(
 _THINK_LLAMA_RE = re.compile(r"(?:/(?:think|reasoning))\b\s*(.*?)\s*/(?:end|think)", re.DOTALL | re.IGNORECASE)
 
 _OPEN_THINK_RE = re.compile(
-    r"(?:<thinking>|<reasoning>|<Thought>|\[thinking\]|\[reasoning\])\s*.*$",
+    r"(?:<thinking>|<reasoning>|<Thought>|\x3cthink\x3e|\[thinking\]|\[reasoning\])\s*.*$",
     re.DOTALL | re.IGNORECASE,
+)
+
+# Uebrig gebliebene, einzelne Denk-Tags (z.B. nur ein schliessendes Tag).
+_ORPHAN_TAG_RE = re.compile(
+    r"</?(?:thinking|reasoning|thought|think)>|\[/?(?:thinking|reasoning)\]",
+    re.IGNORECASE,
 )
 
 _REASONING_HINTS = (
@@ -84,23 +90,22 @@ def split_reasoning(text: str) -> Tuple[str, str]:
         remaining = "".join(parts)
 
     # DeepSeek-R1: erster "...\n..."-Block ist der Denkprozess.
-    if not thoughts:
-        m = _DEEPSEEK_BLOCK_RE.match(remaining)
-        if m:
-            thoughts.append(m.group(1).strip())
-            remaining = remaining[m.end():]
-        else:
-            stripped = remaining.lstrip()
-            if stripped.startswith("..."):
-                sep = stripped.find("...", 2)
-                if sep != -1 and _has_reasoning_hint(stripped[3:sep]):
-                    thoughts.append(stripped[3:sep].strip())
-                    remaining = stripped[sep + 3:].strip()
+    m = _DEEPSEEK_BLOCK_RE.match(remaining)
+    if m:
+        thoughts.append(m.group(1).strip())
+        remaining = remaining[m.end():]
+    elif not thoughts:
+        stripped = remaining.lstrip()
+        if stripped.startswith("..."):
+            sep = stripped.find("...", 2)
+            if sep != -1 and _has_reasoning_hint(stripped[3:sep]):
+                thoughts.append(stripped[3:sep].strip())
+                remaining = stripped[sep + 3:].strip()
 
     m_open = _OPEN_THINK_RE.search(remaining)
     if m_open:
         inner = re.sub(
-            r"^(?:<thinking>|<reasoning>|<Thought>|\[thinking\]|\[reasoning\])",
+            r"^(?:<thinking>|<reasoning>|<Thought>|\x3cthink\x3e|\[thinking\]|\[reasoning\])",
             "",
             m_open.group(0),
             flags=re.IGNORECASE,
@@ -109,6 +114,7 @@ def split_reasoning(text: str) -> Tuple[str, str]:
             thoughts.append(inner)
         remaining = remaining[: m_open.start()]
 
+    remaining = _ORPHAN_TAG_RE.sub(" ", remaining)
     remaining = remaining.strip()
     thought = "\n\n".join(p for p in thoughts if p.strip())
     return thought, remaining
@@ -116,10 +122,13 @@ def split_reasoning(text: str) -> Tuple[str, str]:
 
 def clean_final(text: str) -> str:
     """Entfernt uebrig gebliebene Denk-Tags aus einer finalen Antwort."""
-    text = _THINK_BLOCK_RE.sub(" ", text or "")
+    text = text or ""
+    text = _THINK_BLOCK_RE.sub(" ", text)
     text = _THINK_ALT_RE.sub(" ", text)
     text = _THINK_LLAMA_RE.sub(" ", text)
+    text = _DEEPSEEK_BLOCK_RE.sub(" ", text)
     text = _OPEN_THINK_RE.sub(" ", text)
+    text = _ORPHAN_TAG_RE.sub(" ", text)
     return text.strip()
 
 
@@ -130,7 +139,8 @@ def has_reasoning(text: str) -> bool:
         (_THINK_BLOCK_RE, 0),
         (_THINK_ALT_RE, 0),
         (_THINK_LLAMA_RE, 0),
+        (_OPEN_THINK_RE, 0),
     ):
         if re.search(pattern, text, flags):
             return True
-    return False
+    return bool(_DEEPSEEK_BLOCK_RE.match(text)) or bool(_ORPHAN_TAG_RE.search(text))

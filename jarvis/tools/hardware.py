@@ -1,4 +1,4 @@
-"""Hardware-Kennwerte, die psutil unter Windows nicht liefert.
+"""Hardware-Kennwerte, die psutil allein nicht liefert.
 
 psutil kennt CPU-Last, RAM und Datentraeger - aber keinen Prozessornamen,
 keine Grafikkarte und keine GPU-Auslastung. Genau diese Werte sammelt
@@ -6,8 +6,8 @@ dieses Modul an einer Stelle, damit ``system_tools.system_info()`` und die
 Oberflaeche denselben, vollstaendigen Stand zeigen.
 
 Reihenfolge der GPU-Abfrage: NVML (schnell, live) -> ``nvidia-smi`` ->
-Windows-CIM (nur Namen). Faellt alles aus, bleibt die Liste leer - der
-Aufrufer entscheidet, ob er die Zeile weglaesst.
+Kartenamen (Windows: CIM, Linux: ``lspci``). Faellt alles aus, bleibt die
+Liste leer - der Aufrufer entscheidet, ob er die Zeile weglaesst.
 
 Alle Abfragen sind so gebaut, dass ein Fehler nur "kein Wert" bedeutet und
 niemals eine Ausnahme nach aussen dringt: Hardware-Abfragen laufen auch auf
@@ -19,8 +19,11 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 
+from jarvis.utils import platform_compat
+
 # Windows: kein Konsolenfenster fuer Hilfsprozesse aufblitzen lassen.
-_NO_WINDOW = 0x08000000
+# Linux: 0 (subprocess erlaubt creationflags nur auf Windows).
+_NO_WINDOW = platform_compat.NO_WINDOW
 
 # Alles, was sich waehrend einer Sitzung nicht aendert, wird einmal gelesen.
 _CACHE: dict[str, object] = {}
@@ -50,16 +53,34 @@ def cpu_name() -> str:
     if isinstance(cached, str) and cached:
         return cached
     name = ""
-    try:
-        import winreg
+    if platform_compat.IS_LINUX:
+        # /proc/cpuinfo: "model name" (x86) bzw. "Model"/"Hardware" (ARM).
+        # Wichtig: "model" NICHT vor "model name" pruefen - AMD listet
+        # "model : 113" vor dem Klartextnamen.
+        wanted = ("model name", "hardware", "cpu model", "processor")
+        try:
+            with open("/proc/cpuinfo", "r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    key = line.split(":", 1)[0].strip().lower()
+                    if key not in wanted:
+                        continue
+                    name = line.split(":", 1)[-1].strip()
+                    if name and not name.isdigit():
+                        break
+                    name = ""
+        except OSError:
+            name = ""
+    else:
+        try:
+            import winreg
 
-        with winreg.OpenKey(
-            winreg.HKEY_LOCAL_MACHINE,
-            r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
-        ) as key:
-            name = str(winreg.QueryValueEx(key, "ProcessorNameString")[0]).strip()
-    except Exception:
-        name = ""
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
+            ) as key:
+                name = str(winreg.QueryValueEx(key, "ProcessorNameString")[0]).strip()
+        except Exception:
+            name = ""
     if not name:
         import platform
 
@@ -166,8 +187,38 @@ def _gpus_smi() -> list[GpuInfo]:
     return cards
 
 
+def _names_lspci() -> list[str]:
+    """Kartennamen unter Linux ueber lspci (auch ohne NVIDIA-Treiber)."""
+    exe = shutil.which("lspci")
+    if not exe:
+        return []
+    try:
+        proc = subprocess.run([exe, "-mm"], capture_output=True, text=True,
+                              timeout=6, check=False)
+    except Exception:
+        return []
+    if proc.returncode != 0:
+        return []
+    names: list[str] = []
+    for line in proc.stdout.splitlines():
+        lowered = line.lower()
+        if not any(kind in lowered for kind in ("vga compatible", "3d controller",
+                                                "display controller")):
+            continue
+        fields = line.split('"')
+        # lspci -mm: "Slot" "Klasse" "Hersteller" "Geraet" ...
+        vendor = fields[3] if len(fields) > 3 else ""
+        device = fields[5] if len(fields) > 5 else ""
+        name = " ".join(part for part in (vendor, device) if part).strip()
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
 def _names_cim() -> list[str]:
     """Namen ueber Windows-CIM (auch ohne NVIDIA-Treiber, z. B. AMD/Intel)."""
+    if platform_compat.IS_LINUX:
+        return _names_lspci()
     script = ("Get-CimInstance Win32_VideoController | "
               "ForEach-Object { $_.Name }")
     try:
@@ -210,8 +261,12 @@ def drives() -> list[tuple[str, float, float, float]]:
         except Exception:
             continue
         gb = 1024 ** 3
-        # "C:\\" -> "C", damit die Anzeige nicht "C::" ergibt.
-        label = part.device.rstrip("\\").rstrip(":") or part.mountpoint
+        if platform_compat.IS_LINUX:
+            # Linux: Mountpoint ist die verstaendliche Bezeichnung ("/", "/home").
+            label = part.mountpoint
+        else:
+            # "C:\\" -> "C", damit die Anzeige nicht "C::" ergibt.
+            label = part.device.rstrip("\\").rstrip(":") or part.mountpoint
         result.append((label, usage.used / gb, usage.free / gb, usage.total / gb))
     return result
 
@@ -224,10 +279,28 @@ def cpu_temperature() -> float | None:
         sensors = getattr(psutil, "sensors_temperatures", None)
         if sensors is None:
             return None
-        for entries in sensors().values():
-            for entry in entries:
-                if entry.current:
-                    return float(entry.current)
+        data = sensors() or {}
+
+        def _pick(entries) -> float | None:
+            for entry in entries or []:
+                current = getattr(entry, "current", None)
+                if current:
+                    return float(current)
+            return None
+
+        # Linux liefert mehrere Sensoren: zuerst die echten CPU-Fuehler
+        # (AMD k10temp/zenpower, Intel coretemp), nicht z.B. die NVMe-Platte.
+        preferred = ("k10temp", "zenpower", "coretemp", "cpu_thermal",
+                     "cpu-thermal", "soc_thermal")
+        skip = ("nvme", "iwlwifi", "amdgpu", "nouveau", "nvidia")
+        ordered = [key for key in preferred if key in data]
+        ordered += [key for key in data
+                    if key not in preferred and key not in skip
+                    and not any(token in key.lower() for token in skip)]
+        for key in ordered:
+            value = _pick(data.get(key))
+            if value is not None:
+                return value
     except Exception:
         return None
     return None

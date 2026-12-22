@@ -211,18 +211,14 @@ class SoundPlayer(QObject):
         self._duration_ms = 0
         self._last_position_emit = 0.0
         if self._player is None:
-            if path.lower().endswith(".wav"):
-                try:
-                    import winsound
-                    result = winsound.PlaySound(
-                        path, winsound.SND_FILENAME | winsound.SND_ASYNC
-                    )
-                    if result is None or result:
-                        return True
-                    log.warning("winsound meldete einen Fehler fuer %s", path)
-                    return False
-                except Exception:
-                    return False
+            # Kein QtMultimedia: System-Player nutzen (Windows winsound,
+            # Linux paplay/pw-play/ffplay - siehe platform_compat).
+            if path.lower().endswith((".wav", ".mp3", ".ogg", ".flac")):
+                from jarvis.utils import platform_compat
+
+                if platform_compat.play_audio_file_async(path):
+                    return True
+                log.warning("Sound konnte nicht abgespielt werden: %s", path)
             return False
         try:
             self._player.stop()

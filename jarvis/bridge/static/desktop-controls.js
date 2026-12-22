@@ -6,6 +6,11 @@
   if (params.get("ui") !== "plasma") return;
 
   const $ = (id) => document.getElementById(id);
+  // Dynamische Texte (Modellname, Mikrofonname) landen in innerHTML:
+  // Anfuehrungszeichen oder < im Namen wuerden sonst Markup zerlegen.
+  const ESC_MAP = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  const esc = (value) => String(value == null ? "" : value)
+    .replace(/[&<>"']/g, (ch) => ESC_MAP[ch]);
   const app = $("app");
   const modeBtn = document.querySelector('#plasmaMenu button[data-target="mode"]');
   const voiceBtn = document.querySelector('#plasmaMenu button[data-target="voice"]');
@@ -44,136 +49,191 @@
       <button type="button" data-close="settings" aria-label="Schliessen">&times;</button>
     </div>
     <form id="desktopSettingsForm" autocomplete="off">
-      <section>
-        <h3>SPRACHMODELL</h3>
+      <div class="desktop-settings-search">
+        <input id="desktopSettingsSearch" type="search" placeholder="Einstellung suchen ..." aria-label="Einstellungen durchsuchen" autocomplete="off">
+        <span id="desktopSettingsSearchInfo"></span>
+      </div>
+      <section data-section="ai">
+        <h3>KI &amp; API</h3>
+        <p class="desktop-hint">Modell, Zugang und Bildanalyse. Gehört nicht zur Stimme.</p>
         <label>Betriebsart
           <select data-key="llm_mode">
             <option value="api">Cloud / API (Internet)</option>
             <option value="local">Lokal (dieser PC)</option>
           </select>
         </label>
-        <label>Modell <input data-key="model_name" type="text"></label>
-        <label>API-URL <input data-key="api_base_url" type="text" placeholder="https://..."></label>
-        <label>API-Key <input data-key="api_key" type="password" placeholder="gespeichert"></label>
-        <label>Vision-Modell <input data-key="vision_model" type="text"></label>
         <div class="desktop-form-row">
-          <label>Temperatur <input data-key="temperature" type="number" step="0.05" min="0" max="2"></label>
-          <label>Max. Tokens <input data-key="max_tokens" type="number" step="64" min="64"></label>
+          <label>Modell <input data-key="model_name" type="text"></label>
+          <label>API-Key <input data-key="api_key" type="password" placeholder="gespeichert"></label>
         </div>
+        <div class="desktop-extra-fields" data-extra="ai"></div>
       </section>
-      <section>
+      <section data-section="local">
         <h3>LOKALES MODELL</h3>
-        <label>Modell-Datei <input data-key="local_model_file" type="text" placeholder="Pfad zur .gguf"></label>
-        <div class="desktop-form-row">
-          <label>Port <input data-key="local_port" type="number" min="1" max="65535"></label>
-          <label>Kontext <input data-key="local_ctx" type="number" min="512" step="512"></label>
-          <label>GPU-Schichten <input data-key="local_gpu_layers" type="number" min="0"></label>
-        </div>
-        <label>Server nach Leerlauf beenden (Minuten) <input data-key="local_idle_minutes" type="number" min="0"></label>
+        <p class="desktop-hint">Nur aktiv, wenn die Betriebsart auf „Lokal (dieser PC)“ steht.</p>
+        <div class="desktop-extra-fields" data-extra="local"></div>
       </section>
-      <section>
-        <h3>SPRACHEINGABE</h3>
-        <label>Whisper-Modell <input data-key="whisper_model" type="text" placeholder="small"></label>
-        <div class="desktop-form-row">
-          <label>Gerät
-            <select data-key="whisper_device">
-              <option value="auto">Auto</option>
-              <option value="cuda">GPU / CUDA</option>
-              <option value="cpu">CPU</option>
+      <section data-section="voice">
+        <h3>STIMME &amp; VORLESEN</h3>
+        <p class="desktop-hint">Nur Sprachausgabe (TTS): Stimme, Tempo, Tonhöhe und Wärme.</p>
+        <div class="desktop-voice-row">
+          <label class="desktop-voice-main">Stimme
+            <select id="desktopVoiceChoice" aria-label="Stimme wählen"></select>
+          </label>
+          <label>Klang-Preset
+            <select id="desktopVoicePreset">
+              <option value="jarvis">Jarvis – warm &amp; tief</option>
+              <option value="neutral">Klar &amp; neutral</option>
+              <option value="soft">Sanft &amp; ruhig</option>
+              <option value="deep">Tief &amp; dunkel</option>
+              <option value="fast">Schnell &amp; direkt</option>
+              <option value="custom">Eigene Werte</option>
             </select>
           </label>
-          <label>Berechnung <input data-key="whisper_compute" type="text" placeholder="float32"></label>
-          <label>Sprache <input data-key="stt_language" type="text" placeholder="de"></label>
         </div>
         <div class="desktop-form-row">
-          <label>Sprechpause (s) <input data-key="silence_after_speech" type="number" step="0.1" min="0.2"></label>
+          <label>Tempo
+            <select data-key="tts_rate">
+              <option value="150">Sehr langsam (150)</option>
+              <option value="165">Ruhig (165)</option>
+              <option value="170">Bedacht (170)</option>
+              <option value="185">Normal (185)</option>
+              <option value="200">Zügig (200)</option>
+              <option value="205">Schnell (205)</option>
+              <option value="215">Sehr schnell (215)</option>
+            </select>
+          </label>
+          <label>Tonhöhe
+            <select data-key="tts_pitch">
+              <option value="-4">Sehr tief (-4)</option>
+              <option value="-3">Tief (-3)</option>
+              <option value="-2">Warm tief (-2)</option>
+              <option value="-1">Etwas tief (-1)</option>
+              <option value="0">Normal (0)</option>
+              <option value="1">Etwas hoch (1)</option>
+              <option value="2">Hoch (2)</option>
+              <option value="3">Sehr hoch (3)</option>
+            </select>
+          </label>
+          <label>Wärme
+            <select data-key="tts_warmth">
+              <option value="0">Neutral (0)</option>
+              <option value="25">Leicht (25)</option>
+              <option value="35">Dezent (35)</option>
+              <option value="40">Sanft (40)</option>
+              <option value="50">Mittel (50)</option>
+              <option value="70">Warm (70)</option>
+              <option value="80">Sehr warm (80)</option>
+              <option value="85">Weich (85)</option>
+              <option value="100">Maximal (100)</option>
+            </select>
+          </label>
+          <label>Lautstärke
+            <select data-key="tts_volume">
+              <option value="0.5">50 %</option>
+              <option value="0.7">70 %</option>
+              <option value="0.85">85 %</option>
+              <option value="0.9">90 %</option>
+              <option value="1">100 %</option>
+            </select>
+          </label>
+        </div>
+        <input type="hidden" data-key="tts_engine">
+        <input type="hidden" data-key="tts_edge_voice">
+        <input type="hidden" data-key="piper_voice">
+        <input type="hidden" data-key="kokoro_voice">
+        <div class="desktop-voice-test">
+          <button type="button" id="desktopVoiceTest">Stimme testen</button>
+          <span id="desktopVoiceTestInfo" class="desktop-mic-info">–</span>
+        </div>
+        <label class="desktop-check"><input data-key="tts_enabled" type="checkbox"> Vorlesen aktiv</label>
+        <label class="desktop-check"><input data-key="tts_stream" type="checkbox"> Sätze direkt vorlesen</label>
+        <div class="desktop-extra-fields" data-extra="voice"></div>
+      </section>
+      <section data-section="stt">
+        <h3>SPRACHERKENNUNG &amp; MIKROFON</h3>
+        <div class="desktop-form-row">
+          <label>Spracherkennung
+            <select data-key="stt_engine">
+              <option value="auto">Automatisch</option>
+              <option value="local">Lokal (Whisper)</option>
+              <option value="gemini">Gemini (Cloud)</option>
+            </select>
+          </label>
           <label>Mikrofon
             <select data-key="mic_device_name" id="desktopMicSelect">
               <option value="">Automatisch (bestes Signal)</option>
             </select>
           </label>
         </div>
+        <label class="desktop-check"><input data-key="wake_word_enabled" type="checkbox"> Wake-Word aktiv</label>
+        <label class="desktop-check"><input data-key="auto_listen_on_start" type="checkbox"> Sprachsteuerung beim Start aktiv</label>
+        <label class="desktop-check"><input data-key="barge_in_enabled" type="checkbox"> Dazwischenreden erlauben</label>
         <div class="desktop-mic-test">
           <button type="button" id="desktopMicTest">Mikrofon testen</button>
           <span id="desktopMicInfo" class="desktop-mic-info">–</span>
         </div>
         <div id="desktopMicLevels" class="desktop-mic-levels"></div>
-        <label class="desktop-check"><input data-key="barge_in_enabled" type="checkbox"> Dazwischenreden erlauben</label>
+        <div class="desktop-extra-fields" data-extra="stt"></div>
       </section>
-      <section>
-        <h3>SPRACHAUSGABE</h3>
-        <label class="desktop-check"><input data-key="tts_enabled" type="checkbox"> Vorlesen aktiv</label>
-        <label>Engine
-          <select data-key="tts_engine">
-            <option value="piper">Piper (lokal)</option>
-            <option value="edge">Edge TTS (Internet)</option>
-            <option value="kokoro">Kokoro (lokal)</option>
-            <option value="sapi">Windows SAPI</option>
+      <section data-section="calls">
+        <h3>ANRUFE</h3>
+        <label class="desktop-check"><input data-key="call_auto_enabled" type="checkbox"> Jarvis darf mich bei Problemen auf dem Handy anrufen</label>
+        <label class="desktop-check"><input data-key="call_auto_silent" type="checkbox"> Anruf lautlos (nur Anzeige, kein Klingelton)</label>
+        <label>Mindestabstand zwischen Anrufen
+          <select data-key="call_auto_cooldown_minutes">
+            <option value="0">Kein Abstand</option>
+            <option value="5">5 Minuten</option>
+            <option value="15">15 Minuten</option>
+            <option value="30">30 Minuten</option>
+            <option value="60">1 Stunde</option>
+            <option value="120">2 Stunden</option>
           </select>
         </label>
-        <div class="desktop-form-row">
-          <label>Lautstärke <input data-key="tts_volume" type="number" step="0.05" min="0" max="1"></label>
-          <label>Tempo <input data-key="tts_rate" type="number" min="80" max="320"></label>
-          <label>Tonhöhe <input data-key="tts_pitch" type="number" min="-6" max="6"></label>
-          <label>Wärme <input data-key="tts_warmth" type="number" min="0" max="100"></label>
-        </div>
-        <label>Piper-Stimme <input data-key="piper_voice" type="text"></label>
-        <label>Edge-Stimme <input data-key="tts_edge_voice" type="text"></label>
-        <label>Kokoro-Stimme <input data-key="kokoro_voice" type="text"></label>
+        <p class="desktop-hint">Eingehende Anrufe klingeln, solange die Jarvis-App auf dem Handy geöffnet ist.</p>
+        <div class="desktop-extra-fields" data-extra="calls"></div>
       </section>
-      <section>
-        <h3>ALLGEMEIN</h3>
-        <label class="desktop-check"><input data-key="auto_listen_on_start" type="checkbox"> Sprachsteuerung beim Start aktiv</label>
-        <label class="desktop-check"><input data-key="wake_word_enabled" type="checkbox"> Wake-Word aktiv</label>
+      <section data-section="remote">
+        <h3>HANDY, STANDORT &amp; FERNZUGRIFF</h3>
+        <p class="desktop-hint">Berechtigungen für Standort, Kamera und Mikrofon vergibst du direkt in der Jarvis-App auf dem Handy über das Schild-Symbol „Berechtigungen“.</p>
         <div class="desktop-form-row">
-          <label>Wake-Word <input data-key="wake_word" type="text"></label>
-          <label>Schwelle <input data-key="wake_threshold" type="number" step="0.05" min="0" max="1"></label>
-        </div>
-        <label class="desktop-check"><input data-key="require_confirmation" type="checkbox"> Vor Aktionen nachfragen (aus = alles ohne Rückfrage)</label>
-        <div class="desktop-form-row">
-          <label>Fernzugriff App/Handy
+          <label>Jarvis-Rechte (alle Quellen)
+            <select data-key="permission_max_tier">
+              <option value="1">1 – nur lesen</option>
+              <option value="2">2 – ändern</option>
+              <option value="3">3 – alles (volle Rechte, Standard)</option>
+            </select>
+          </label>
+          <label>Fernzugriff App/Handy (Rechte)
             <select data-key="remote_web_max_tier">
               <option value="1">1 – nur lesen</option>
               <option value="2">2 – ändern</option>
-              <option value="3">3 – alles (System)</option>
-            </select>
-          </label>
-          <label>Fernzugriff Telegram
-            <select data-key="remote_telegram_max_tier">
-              <option value="1">1 – nur lesen</option>
-              <option value="2">2 – ändern</option>
-              <option value="3">3 – alles (System)</option>
-            </select>
-          </label>
-          <label>Fernzugriff Satellit
-            <select data-key="remote_satellite_max_tier">
-              <option value="1">1 – nur lesen</option>
-              <option value="2">2 – ändern</option>
-              <option value="3">3 – alles (System)</option>
+              <option value="3">3 – alles (volle Rechte, Standard)</option>
             </select>
           </label>
         </div>
+        <p class="desktop-hint">„Jarvis-Rechte“ gilt als harte Obergrenze für alle Quellen (PC, Anruf, Handy/Web, Telegram, Satellit); eine Bestätigung hebt sie nicht auf. Die Fernzugriff-Stufen begrenzen Handy/Web, Telegram und Satellit zusätzlich. Bei „Vor Aktionen nachfragen“ an fragt Jarvis vor erlaubten Stufe-2/3-Aktionen nach; aus = erlaubte Aktionen ohne Rückfrage.</p>
+        <div class="desktop-extra-fields" data-extra="remote"></div>
+      </section>
+      <section data-section="security">
+        <h3>SICHERHEIT &amp; BESTÄTIGUNGEN</h3>
+        <label class="desktop-check"><input data-key="require_confirmation" type="checkbox"> Vor Aktionen nachfragen (aus = alles ohne Rückfrage)</label>
+        <div class="desktop-extra-fields" data-extra="security"></div>
+      </section>
+      <section data-section="display">
+        <h3>BILDSCHIRM &amp; DARSTELLUNG</h3>
+        <div class="desktop-extra-fields" data-extra="display"></div>
+      </section>
+      <section data-section="system">
+        <h3>SYSTEM, START &amp; ÜBERWACHUNG</h3>
+        <label class="desktop-check"><input data-key="autostart" type="checkbox"> Beim Anmelden automatisch starten</label>
         <label class="desktop-check"><input data-key="allow_downloads" type="checkbox"> Automatische Downloads erlauben</label>
-        <label class="desktop-check"><input data-key="autostart" type="checkbox"> Mit Windows starten</label>
-        <div class="desktop-form-row">
-          <label>OCR-Sprache <input data-key="ocr_language" type="text"></label>
-          <label>Antwortsprache <input data-key="language" type="text"></label>
-        </div>
+        <div class="desktop-extra-fields" data-extra="system"></div>
       </section>
-      <section>
-        <h3>LEISTUNG</h3>
-        <label class="desktop-check"><input data-key="stream_enabled" type="checkbox"> Token-Streaming</label>
-        <label class="desktop-check"><input data-key="tts_stream" type="checkbox"> Sätze direkt vorlesen</label>
-        <label class="desktop-check"><input data-key="tool_filter_enabled" type="checkbox"> Nur passende Werkzeuge senden</label>
-        <div class="desktop-form-row">
-          <label>Verlauf <input data-key="history_limit" type="number" min="1"></label>
-          <label>Max. Tool-Schritte <input data-key="max_tool_steps" type="number" min="1"></label>
-        </div>
-      </section>
-      <section>
-        <h3>WEITERE EINSTELLUNGEN</h3>
+      <details id="desktopAdvancedSection" class="desktop-advanced">
+        <summary>Weitere Einstellungen</summary>
         <div id="desktopAdvancedFields" class="desktop-advanced-fields"></div>
-      </section>
+      </details>
       <div class="desktop-form-actions">
         <button type="button" id="desktopClearHistory">Verlauf löschen</button>
         <button type="submit" id="desktopSaveSettings">Speichern</button>
@@ -221,7 +281,13 @@
       modeBtn.title = currentMode === "local"
         ? "Lokal aktiv - Klick fuer Cloud/API"
         : "Cloud/API aktiv - Klick fuer lokal";
-      voiceActive = Boolean(data.voice_active);
+      // Der Schalter zeigt den DAUERBETRIEB. Eine kurze Einzelaufnahme
+      // (Mikrofonknopf) darf das Icon nicht dauerhaft "an" lassen.
+      voiceActive = Boolean(
+        data.voice_continuous !== undefined
+          ? data.voice_continuous
+          : data.voice_active
+      );
       updateMicBadge(data);
       if (voiceBtn) {
         voiceBtn.textContent = voiceActive ? "\u25C9" : "\u25CB";
@@ -236,25 +302,35 @@
     }
   }
 
+  let micBadgeKey = "";
+  let micBadgeTitle = null;
   function updateMicState(state, active, signalOk) {
     const badge = $("heroMic");
     if (!badge) return;
+    let text;
+    let cls;
     if (!active) {
-      badge.textContent = "STIMME \u00b7 AUS";
-      badge.className = "hero-mic unknown";
+      text = "STIMME \u00b7 AUS";
+      cls = "hero-mic unknown";
     } else if (state === "listening") {
-      badge.textContent = "MIKRO \u00b7 H\u00d6RT ZU";
-      badge.className = "hero-mic";
+      text = "MIKRO \u00b7 H\u00d6RT ZU";
+      cls = "hero-mic";
     } else if (state === "transcribing") {
-      badge.textContent = "MIKRO \u00b7 VERSTEHE ...";
-      badge.className = "hero-mic";
+      text = "MIKRO \u00b7 VERSTEHE ...";
+      cls = "hero-mic";
     } else if (signalOk) {
-      badge.textContent = "MIKRO \u00b7 BEREIT";
-      badge.className = "hero-mic";
+      text = "MIKRO \u00b7 BEREIT";
+      cls = "hero-mic";
     } else {
-      badge.textContent = "MIKRO \u00b7 KEIN SIGNAL";
-      badge.className = "hero-mic dead";
+      text = "MIKRO \u00b7 KEIN SIGNAL";
+      cls = "hero-mic dead";
     }
+    // Nur schreiben, wenn sich wirklich etwas aendert (kein DOM-Flackern).
+    const key = text + "\n" + cls;
+    if (key === micBadgeKey) return;
+    micBadgeKey = key;
+    badge.textContent = text;
+    badge.className = cls;
   }
 
   /* Mikrofon-Status direkt unter dem Hero-Status anzeigen. */
@@ -263,9 +339,13 @@
     if (!badge) return;
     const mic = data.mic || {};
     const label = mic.label || "";
-    badge.title = label
+    const title = label
       ? `Mikrofon: ${label}`
       : "Kein Mikrofon erkannt";
+    if (title !== micBadgeTitle) {
+      micBadgeTitle = title;
+      badge.title = title;
+    }
     updateMicState(data.voice_state, data.voice_active, mic.signal_ok);
   }
 
@@ -289,6 +369,16 @@
 
   async function toggleVoice() {
     const next = !voiceActive;
+    if (!next) {
+      // Ausschalten ist eine bewusste Entscheidung - nicht per Fehlklick.
+      const sure = window.confirm(
+        "Sprachsteuerung ausschalten? Jarvis hoert dann nicht mehr auf \u201eHey Jarvis\u201c."
+      );
+      if (!sure) {
+        await refreshState();
+        return;
+      }
+    }
     if (voiceBtn) {
       voiceBtn.textContent = "...";
       voiceBtn.classList.remove("active");
@@ -310,10 +400,11 @@
 
   /* ---------- Systemdaten ---------- */
   function statRow(label, value) {
-    return `<div class="desktop-stat"><span>${label}</span><strong>${value}</strong></div>`;
+    return `<div class="desktop-stat"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`;
   }
 
   async function loadData() {
+    if (document.hidden) return;
     const data = await refreshState();
     if (!data) return;
     const stats = data.stats || {};
@@ -342,23 +433,155 @@
 
   /* ---------- Einstellungen ---------- */
   const form = $("desktopSettingsForm");
+  // Feldzugriff ueber Map statt querySelector bei jedem Zugriff.
+  let fieldMap = null;
+  function rebuildFieldMap() {
+    fieldMap = new Map();
+    form.querySelectorAll("[data-key]").forEach((field) => {
+      fieldMap.set(field.dataset.key, field);
+    });
+  }
+  function fieldEl(key) {
+    if (!fieldMap) rebuildFieldMap();
+    return fieldMap.get(key) || null;
+  }
+  const fieldValue = (key) => {
+    const field = fieldEl(key);
+    return field ? String(field.value || "") : "";
+  };
 
   function setField(key, value) {
-    const field = form.querySelector(`[data-key="${key}"]`);
+    const field = fieldEl(key);
     if (!field) return;
-    if (field.type === "checkbox") field.checked = Boolean(value);
-    else field.value = value == null ? "" : String(value);
+    if (field.type === "checkbox") {
+      field.checked = Boolean(value);
+      return;
+    }
+    const text = value == null ? "" : String(value);
+    if (field.tagName === "SELECT" && text !== ""
+        && !Array.from(field.options).some((option) => option.value === text)) {
+      const extra = document.createElement("option");
+      extra.value = text;
+      extra.textContent = text;
+      field.appendChild(extra);
+    }
+    field.value = text;
   }
 
   function prettyKey(key) {
     return key.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
   }
 
-  function addAdvancedField(key, value) {
+
+  const PRETTY_LABELS = {
+    api_key: "API-Key",
+    api_base_url: "API-Basis-URL",
+    vision_model: "Vision-Modell (Bildanalyse)",
+    temperature: "Temperatur (Kreativität)",
+    max_tokens: "Max. Antwortlänge (Tokens)",
+    max_tool_steps: "Max. Werkzeugschritte",
+    request_timeout: "Zeitlimit Anfrage (Sekunden)",
+    reasoning_effort: "Denkaufwand",
+    stream_enabled: "Antwort streamen",
+    show_reasoning: "Denkprozess anzeigen",
+    tool_filter_enabled: "Werkzeugauswahl filtern",
+    model_fallbacks: "Ersatzmodelle",
+    local_model_file: "Lokales Modell (Datei)",
+    local_models_dir: "Modell-Ordner",
+    local_runtime_dir: "Runtime-Ordner",
+    local_port: "Lokaler Server-Port",
+    local_ctx: "Kontextgröße (Tokens)",
+    local_gpu_layers: "GPU-Schichten",
+    local_threads: "CPU-Threads",
+    local_idle_minutes: "Modell nach Leerlauf entladen (Minuten)",
+    local_thinking: "Denkmodus aktiv",
+    local_reasoning_budget: "Denk-Budget (Tokens)",
+    local_gaming_guard: "Während Spielen pausieren",
+    local_vision_model_file: "Lokales Bildmodell (Datei)",
+    local_vision_ctx: "Kontextgröße Bildmodell (Tokens)",
+    local_vision_port: "Bildmodell-Server-Port",
+    local_vision_idle_minutes: "Bildmodell nach Leerlauf entladen (Minuten)",
+    dynamic_bar_hide_when_idle: "Dynamische Leiste im Leerlauf ausblenden",
+    dynamic_bar_idle_timeout_seconds: "Leerlauf-Zeit bis Ausblenden (Sekunden)",
+    satellite_host: "Satellit-Server-Adresse",
+    satellite_port: "Satellit-Port",
+    satellite_suppress_local_tts: "Lokale Sprachausgabe beim Satellit stumm",
+    satellite_tts: "Vorlesen über Satellit",
+    telegram_allowed_user_ids: "Erlaubte Telegram-Nutzer-IDs",
+    whisper_compute: "Whisper-Rechenart",
+    search_max_results: "Max. Suchergebnisse",
+    search_max_seconds: "Max. Suchdauer (Sekunden)",
+    tts_voice_id: "Stimm-ID",
+    web_tts: "Vorlesen im Browser",
+    ack_sound_path: "Bestätigungston (Datei)",
+    stt_model: "Spracherkennungs-Modell",
+    stt_language: "Sprache der Spracherkennung",
+    mic_device_index: "Mikrofon-Geräteindex",
+    wake_word: "Wake-Word",
+    wake_threshold: "Wake-Word-Schwelle",
+    silence_after_speech: "Stille nach Sprache (Sekunden)",
+    whisper_model: "Whisper-Modell",
+    whisper_device: "Whisper-Gerät (CPU/GPU)",
+    permission_max_tier: "Jarvis-Rechte – alle Quellen (Stufe 1–3)",
+    remote_web_max_tier: "Fernzugriff App/Handy (Stufe 1–3)",
+    remote_telegram_max_tier: "Fernzugriff Telegram (Stufe 1–3)",
+    remote_satellite_max_tier: "Fernzugriff Satellit (Stufe 1–3)",
+    web_enabled: "Web-Oberfläche aktiv",
+    web_port: "Web-Port",
+    web_https: "HTTPS aktiv",
+    web_cert_san: "Zertifikat-Adressen (SAN)",
+    web_wol_hosts: "Wake-on-LAN-Ziele",
+    telegram_enabled: "Telegram aktiv",
+    telegram_token: "Telegram-Token",
+    telegram_chat_id: "Telegram-Chat-ID",
+    satellite_enabled: "Satellit aktiv",
+    confirm_timeout: "Rückfrage-Zeitlimit (Sekunden)",
+    widget_mode: "Widget-Modus",
+    hud_enabled: "HUD aktiv",
+    window_opacity: "Fenster-Deckkraft",
+    idle_animation: "Leerlauf-Animation",
+    ocr_language: "OCR-Sprache",
+    dynamic_bar_enabled: "Dynamische Leiste aktiv",
+    dynamic_bar_color: "Farbe der dynamischen Leiste",
+    server_host: "Server-Adresse",
+    server_port: "Server-Port",
+    search_provider: "Suchanbieter",
+    search_api_key: "Such-API-Key",
+    resource_watch_enabled: "Ressourcen-Überwachung aktiv",
+    resource_watch_interval: "Überwachungs-Intervall (Sekunden)",
+    ram_warn_percent: "RAM-Warnung ab (%)",
+    gpu_warn_temp: "GPU-Warnung ab (°C)",
+    shutdown_delay_min: "Herunterfahren-Verzögerung (Minuten)",
+    history_limit: "Verlaufslimit",
+    language: "Sprache",
+  };
+
+  const GROUP_RULES = [
+    { group: "local", prefixes: ["local_"] },
+    { group: "calls", prefixes: ["call_"] },
+    { group: "voice", prefixes: ["tts_", "voice_"], keys: ["web_tts", "ack_sound_path"] },
+    { group: "stt", prefixes: ["stt_", "mic_", "whisper_", "wake_", "silence_", "barge_in", "auto_listen"] },
+    { group: "remote", prefixes: ["remote_", "web_", "telegram_", "satellite_", "phone_", "location_"] },
+    { group: "security", prefixes: ["confirm_", "security_", "permission_"], keys: ["require_confirmation", "confirm_timeout"] },
+    { group: "display", prefixes: ["widget_", "hud_", "dynamic_bar_", "idle_", "window_", "ocr_", "theme_", "ui_"], keys: ["window_opacity", "show_reasoning"] },
+    { group: "system", prefixes: ["server_", "search_", "resource_watch_", "ram_", "gpu_", "shutdown_", "history_", "log_", "debug_", "update_", "startup_"], keys: ["autostart", "allow_downloads", "language"] },
+    { group: "ai", prefixes: ["llm_", "api_", "model_", "vision_", "max_", "reasoning_", "stream_", "tool_filter", "temperature", "request_", "openai_", "gemini_", "groq_", "cloud_"], keys: ["api_base_url", "vision_model", "temperature", "max_tokens", "max_tool_steps", "request_timeout", "reasoning_effort", "stream_enabled", "tool_filter_enabled", "model_fallbacks"] },
+  ];
+
+  function groupForKey(key) {
+    const name = String(key || "");
+    for (const rule of GROUP_RULES) {
+      if ((rule.keys || []).includes(name)) return rule.group;
+      if ((rule.prefixes || []).some((prefix) => name.startsWith(prefix))) return rule.group;
+    }
+    return "advanced";
+  }
+
+  function addAdvancedField(key, value, group) {
     const label = document.createElement("label");
     if (typeof value === "boolean") label.className = "desktop-check";
     const text = document.createElement("span");
-    text.textContent = prettyKey(key);
+    text.textContent = PRETTY_LABELS[key] || prettyKey(key);
     const input = document.createElement("input");
     input.dataset.key = key;
     if (typeof value === "boolean") {
@@ -371,7 +594,259 @@
     }
     if (typeof value === "boolean") label.append(input, text);
     else label.append(text, input);
-    $("desktopAdvancedFields").appendChild(label);
+    let target = null;
+    if (group && group !== "advanced") {
+      target = form.querySelector(`[data-extra="${group}"]`);
+    }
+    (target || $("desktopAdvancedFields")).appendChild(label);
+    if (target) {
+      target.hidden = false;
+      const section = target.closest("section");
+      if (section) section.classList.remove("desktop-section-empty");
+    }
+  }
+
+  /* ---------- Stimme, Presets, Suche ---------- */
+  const VOICE_PRESETS = {
+    jarvis: { pitch: -2, rate: 185, warmth: 70, volume: 0.9 },
+    neutral: { pitch: 0, rate: 185, warmth: 40, volume: 0.9 },
+    soft: { pitch: 1, rate: 170, warmth: 85, volume: 0.85 },
+    deep: { pitch: -4, rate: 165, warmth: 80, volume: 0.9 },
+    fast: { pitch: 0, rate: 205, warmth: 35, volume: 1.0 },
+  };
+  let voiceCatalog = null;
+
+  async function loadVoiceCatalog() {
+    try {
+      const response = await fetch("/api/tts/voice", { cache: "no-store" });
+      const data = await response.json();
+      if (data && data.ok) voiceCatalog = data;
+    } catch (_) { /* aktuelle Werte bleiben waehlbar */ }
+    populateVoiceChoice(voiceCatalog);
+  }
+
+  function populateVoiceChoice(catalog) {
+    const select = $("desktopVoiceChoice");
+    if (!select) return;
+    const data = catalog || {};
+    const engine = String(fieldValue("tts_engine") || "edge").toLowerCase();
+    const current = engine === "edge" ? fieldValue("tts_edge_voice")
+      : engine === "piper" ? fieldValue("piper_voice")
+      : engine === "kokoro" ? fieldValue("kokoro_voice") : "";
+    select.innerHTML = "";
+    const addGroup = (label, entries) => {
+      if (!entries.length) return;
+      const group = document.createElement("optgroup");
+      group.label = label;
+      entries.forEach((entry) => {
+        const option = document.createElement("option");
+        option.value = entry.value;
+        option.textContent = entry.label;
+        group.appendChild(option);
+      });
+      select.appendChild(group);
+    };
+    addGroup("Edge TTS (Internet) – natürlich", (data.edge_voices || []).map((v) => ({
+      value: `edge|${v.id}`, label: v.label || v.id,
+    })));
+    const piperEntries = (data.piper_catalog && data.piper_catalog.length
+      ? data.piper_catalog
+      : (data.piper_voices || []).map((id) => ({ id: id, label: id, installed: true })))
+      .map((v) => ({
+        value: `piper|${v.id}`,
+        label: `${v.label || v.id}${v.installed === false ? " (wird bei Bedarf geladen)" : ""}`,
+      }));
+    addGroup("Piper (lokal)", piperEntries);
+    addGroup(data.kokoro_available === false ? "Kokoro (nicht installiert)" : "Kokoro (lokal)",
+      (data.kokoro_voices || []).map((v) => ({
+        value: `kokoro|${v.id}`,
+        label: `${v.label || v.id}${data.kokoro_available === false ? " (nicht installiert)" : ""}`,
+      })));
+    if (/Win/i.test(navigator.platform || "")) {
+      addGroup("Windows SAPI", [{ value: "sapi|", label: "Windows-Standardstimme" }]);
+    }
+    const wanted = `${engine}|${current}`;
+    if (!Array.from(select.options).some((option) => option.value === wanted)) {
+      const fallback = document.createElement("option");
+      fallback.value = wanted;
+      fallback.textContent = `${engine}: ${current || "Standard"}`;
+      select.appendChild(fallback);
+    }
+    select.value = wanted;
+  }
+
+  function syncVoiceFields() {
+    const select = $("desktopVoiceChoice");
+    if (!select || !select.value) return;
+    const parts = select.value.split("|");
+    const engine = parts.shift();
+    const voice = parts.join("|");
+    setField("tts_engine", engine);
+    if (engine === "edge") setField("tts_edge_voice", voice);
+    else if (engine === "piper") setField("piper_voice", voice);
+    else if (engine === "kokoro") setField("kokoro_voice", voice);
+  }
+
+  function syncPresetSelection() {
+    const preset = $("desktopVoicePreset");
+    if (!preset) return;
+    const pitch = Number(fieldValue("tts_pitch"));
+    const rate = Number(fieldValue("tts_rate"));
+    const warmth = Number(fieldValue("tts_warmth"));
+    const volume = Number(fieldValue("tts_volume"));
+    let match = "custom";
+    Object.entries(VOICE_PRESETS).forEach(([name, values]) => {
+      if (values.pitch === pitch && values.rate === rate
+          && values.warmth === warmth && Math.abs(values.volume - volume) < 0.001) {
+        match = name;
+      }
+    });
+    preset.value = match;
+  }
+
+  function applyVoicePreset(name) {
+    const values = VOICE_PRESETS[name];
+    if (!values) return;
+    setField("tts_rate", values.rate);
+    setField("tts_pitch", values.pitch);
+    setField("tts_warmth", values.warmth);
+    setField("tts_volume", values.volume);
+    syncPresetSelection();
+  }
+
+  /* Suchindex: Texte einmal aufbereiten statt bei jedem Tastendruck alle
+     Labels neu zu lesen (das war bei ~200 Feldern spuerbar zaeh). */
+  let filterModel = null;
+  let filterRaf = 0;
+
+  function rebuildFilterModel() {
+    filterModel = { sections: [], advanced: null };
+    form.querySelectorAll("section").forEach((section) => {
+      const titleEl = section.querySelector("h3");
+      const entry = {
+        section: section,
+        title: (titleEl ? titleEl.textContent : "").toLowerCase(),
+        labels: [],
+      };
+      section.querySelectorAll("label").forEach((label) => {
+        entry.labels.push({
+          label: label,
+          text: (label.textContent || "").toLowerCase(),
+        });
+      });
+      filterModel.sections.push(entry);
+    });
+    const advanced = $("desktopAdvancedSection");
+    if (advanced) {
+      const summary = advanced.querySelector("summary");
+      const entry = {
+        section: advanced,
+        title: (summary ? summary.textContent : "").toLowerCase(),
+        labels: [],
+      };
+      advanced.querySelectorAll("label").forEach((label) => {
+        entry.labels.push({
+          label: label,
+          text: (label.textContent || "").toLowerCase(),
+        });
+      });
+      filterModel.advanced = entry;
+    }
+  }
+
+  function filterSettings() {
+    if (!filterModel) rebuildFilterModel();
+    const input = $("desktopSettingsSearch");
+    const count = $("desktopSettingsSearchInfo");
+    const query = (input && input.value ? input.value : "").trim().toLowerCase();
+    let total = 0;
+    filterModel.sections.forEach((entry) => {
+      const titleMatch = Boolean(query) && entry.title.includes(query);
+      let shown = 0;
+      entry.labels.forEach((item) => {
+        const hit = !query || titleMatch || item.text.includes(query);
+        if (item.label.hidden === hit) item.label.hidden = !hit;
+        if (hit) shown += 1;
+      });
+      const hideSection = Boolean(query) && shown === 0;
+      if (entry.section.hidden !== hideSection) entry.section.hidden = hideSection;
+      total += shown;
+    });
+    const adv = filterModel.advanced;
+    if (adv) {
+      const titleMatch = Boolean(query) && adv.title.includes(query);
+      let shown = 0;
+      adv.labels.forEach((item) => {
+        const hit = !query || titleMatch || item.text.includes(query);
+        if (item.label.hidden === hit) item.label.hidden = !hit;
+        if (hit) shown += 1;
+      });
+      const hideAdv = adv.labels.length === 0 || (Boolean(query) && shown === 0);
+      if (adv.section.hidden !== hideAdv) adv.section.hidden = hideAdv;
+      const openAdv = Boolean(query) && shown > 0;
+      if (adv.section.open !== openAdv) adv.section.open = openAdv;
+      total += shown;
+    }
+    if (count) count.textContent = query ? `${total} Treffer` : "";
+  }
+
+  // Tippen buendeln: hoechstens ein Filterlauf pro Frame.
+  function scheduleFilter() {
+    if (filterRaf) return;
+    filterRaf = requestAnimationFrame(() => {
+      filterRaf = 0;
+      filterSettings();
+    });
+  }
+
+  const searchInput = $("desktopSettingsSearch");
+  if (searchInput) searchInput.addEventListener("input", scheduleFilter);
+  const voiceChoiceInput = $("desktopVoiceChoice");
+  if (voiceChoiceInput) voiceChoiceInput.addEventListener("change", syncVoiceFields);
+  const presetInput = $("desktopVoicePreset");
+  if (presetInput) {
+    presetInput.addEventListener("change", () => {
+      if (presetInput.value !== "custom") applyVoicePreset(presetInput.value);
+    });
+  }
+  ["tts_rate", "tts_pitch", "tts_warmth", "tts_volume"].forEach((key) => {
+    const field = form.querySelector(`[data-key="${key}"]`);
+    if (!field) return;
+    field.addEventListener("change", () => {
+      const preset = $("desktopVoicePreset");
+      if (preset) preset.value = "custom";
+    });
+  });
+  const voiceTestBtn = $("desktopVoiceTest");
+  if (voiceTestBtn) {
+    voiceTestBtn.addEventListener("click", async () => {
+      syncVoiceFields();
+      const info = $("desktopVoiceTestInfo");
+      if (info) info.textContent = "Erzeuge Hörprobe ...";
+      const body = {
+        engine: fieldValue("tts_engine") || "edge",
+        edge_voice: fieldValue("tts_edge_voice"),
+        piper_voice: fieldValue("piper_voice"),
+        kokoro_voice: fieldValue("kokoro_voice"),
+        pitch: Number(fieldValue("tts_pitch") || 0),
+        warmth: Number(fieldValue("tts_warmth") || 0),
+        rate: Number(fieldValue("tts_rate") || 185),
+        text: "Hallo, ich bin Jarvis. So klinge ich.",
+      };
+      try {
+        const response = await fetch("/api/tts/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.error || "Hörprobe fehlgeschlagen");
+        new Audio(data.url).play().catch(() => {});
+        if (info) info.textContent = "Hörprobe läuft.";
+      } catch (error) {
+        if (info) info.textContent = error.message || "Hörprobe fehlgeschlagen";
+      }
+    });
   }
 
   /* Der gespeicherte API-Key wird vom Server nie zurueckgegeben. Damit das
@@ -398,10 +873,27 @@
       );
       Object.entries(settings).forEach(([key, value]) => {
         if (key === "api_key_set" || known.has(key)) return;
-        addAdvancedField(key, value);
+        addAdvancedField(key, value, groupForKey(key));
         known.add(key);
       });
+      // Leere Zusatzbereiche und Sektionen ohne Felder ausblenden.
+      form.querySelectorAll(".desktop-extra-fields").forEach((box) => {
+        box.hidden = box.children.length === 0;
+      });
+      form.querySelectorAll("section").forEach((section) => {
+        const hasFields = Boolean(section.querySelector("label"));
+        section.classList.toggle("desktop-section-empty", !hasFields);
+      });
+      const advSection = $("desktopAdvancedSection");
+      if (advSection) {
+        advSection.hidden = advSection.querySelectorAll("label").length === 0;
+      }
+      fieldMap = null;
+      filterModel = null;
       Object.entries(settings).forEach(([key, value]) => setField(key, value));
+      await loadVoiceCatalog();
+      syncPresetSelection();
+      filterSettings();
       const keyField = apiKeyInput();
       apiKeyStored = Boolean(data.settings?.api_key_set);
       if (keyField) {
@@ -430,7 +922,7 @@
     const rms = device.rms == null ? "" : ` · RMS ${Number(device.rms).toFixed(0)}`;
     const name = device.name + (device.loopback ? " (Loopback)" : "");
     return `<div class="desktop-mic-level${dead ? " dead" : ""}"
-      title="${name}"><span>${name}</span>
+      title="${esc(name)}"><span>${esc(name)}</span>
       <span class="desktop-mic-bar"><i style="width:${percent}%"></i></span>
       <em>${device.peak == null ? "?" : peak}${rms}</em></div>`;
   }
@@ -450,7 +942,7 @@
         const current = select.value;
         const names = [...new Set(devices.map((d) => d.name))];
         select.innerHTML = '<option value="">Automatisch (bestes Signal)</option>' +
-          names.map((n) => `<option value="${n}">${n}</option>`).join("");
+          names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
         if (current && names.includes(current)) select.value = current;
       }
       if (levels && measure) {
@@ -469,7 +961,12 @@
   }
 
   function collectSettings() {
+    syncVoiceFields();
     const values = {};
+    const numericSelects = new Set([
+      "tts_rate", "tts_pitch", "tts_warmth", "tts_volume",
+      "call_auto_cooldown_minutes",
+    ]);
     form.querySelectorAll("[data-key]").forEach((field) => {
       const key = field.dataset.key;
       if (field.type === "checkbox") {
@@ -486,6 +983,8 @@
       } else if (key.endsWith("_tier")) {
         // Stufen sind Zahlen: als String gespeichert wuerde die
         // Rechte-Pruefung sie spaeter als Text vergleichen.
+        values[key] = Number(field.value);
+      } else if (field.tagName === "SELECT" && numericSelects.has(key)) {
         values[key] = Number(field.value);
       } else {
         values[key] = field.value;
@@ -548,11 +1047,32 @@
 
   /* ---------- Live-Pegel fuer den Kern ---------- */
   let lastLevel = 0;
+  let levelPollBusy = false;
+  let levelFails = 0;
+
+  // Zuhoer-Anzeige sicher abschalten (Server weg oder keine Antwort).
+  function showIdle() {
+    document.body.classList.remove("voice-live");
+    lastLevel = 0;
+    window.__jarvisLevel = 0;
+    if (typeof window.jarvisVoiceState === "function") {
+      window.jarvisVoiceState("off", false, 0, "");
+    }
+  }
+
   async function pollLevel() {
+    // Kein Ueberholen: bei 120 ms Takt kann eine alte Antwort sonst NACH
+    // einer neuen eintreffen und die Anzeige wieder auf "hoert zu" setzen.
+    // Minimiertes Fenster: kein 8-mal-pro-Sekunde-Polling gegen den Kern.
+    if (levelPollBusy || document.hidden) return;
+    levelPollBusy = true;
     try {
       const response = await fetch("/api/desktop/level", { cache: "no-store" });
-      if (!response.ok) return;
+      // Vorher stand hier "if (!response.ok) return;" - damit blieb bei einem
+      // Fehler der letzte Zustand ("HOERT ZU") fuer immer stehen.
+      if (!response.ok) throw new Error("Status " + response.status);
       const data = await response.json();
+      levelFails = 0;
       // Statuszeile + Mikro-Badge live nachziehen: der 3-s-Poll von
       // /api/desktop/state war fuer "Hey Jarvis" viel zu traege.
       if (typeof window.jarvisVoiceState === "function") {
@@ -561,7 +1081,9 @@
         );
       }
       updateMicState(data.state, data.voice_active, data.mic_signal_ok);
-      const listening = data.state === "listening";
+      // Zuhoeren nur, wenn der Server es meldet UND die Sprachsteuerung
+      // wirklich laeuft. Sonst bleibt die Anzeige nach einem Absturz haengen.
+      const listening = data.state === "listening" && data.voice_active !== false;
       document.body.classList.toggle("voice-live", listening);
       if (!listening) {
         // Im Standby sofort auf 0 - kein Nachzucken des alten Pegels.
@@ -574,7 +1096,17 @@
       lastLevel = level > lastLevel ? level : lastLevel * 0.72;
       window.__jarvisLevel = lastLevel;
     } catch (_) {
+      // Zwei Fehlversuche in Folge (~0,25 s): Anzeige freigeben.
+      levelFails += 1;
+      lastLevel = 0;
       window.__jarvisLevel = 0;
+      if (levelFails >= 2) {
+        showIdle();
+      } else {
+        document.body.classList.remove("voice-live");
+      }
+    } finally {
+      levelPollBusy = false;
     }
   }
 
@@ -592,8 +1124,25 @@
     });
   }
 
+  // Desktop-Mikrofon: der Python-Kern nimmt auf (dieselbe VAD wie das
+  // Wake-Gate). Nur die Plasma-/Tauri-Ansicht; das Handy behaelt den
+  // Browser-Recorder aus app.js.
+  if (voiceBtn) {
+    document.addEventListener("click", (event) => {
+      const target = event.target && event.target.closest
+        ? event.target.closest("#micBtn")
+        : null;
+      if (!target) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      fetch("/api/desktop/listen", { method: "POST" }).catch(() => {});
+    }, true);
+  }
+
   refreshState();
-  stateTimer = setInterval(refreshState, 3000);
+  stateTimer = setInterval(() => {
+    if (!document.hidden) refreshState();
+  }, 3000);
   setInterval(pollLevel, 120);
   window.addEventListener("beforeunload", () => {
     if (stateTimer) clearInterval(stateTimer);

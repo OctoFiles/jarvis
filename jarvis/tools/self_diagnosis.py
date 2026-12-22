@@ -15,12 +15,26 @@ from typing import List, Tuple
 from jarvis.config.settings import Settings, logs_dir
 
 
-def _use_gemini_stt(settings: Settings) -> bool:
-    """Ob die Spracherkennung ueber Gemini laeuft (wie voice/cloud_stt.py)."""
+def _wants_gemini_stt(settings: Settings) -> bool:
+    """Ob Gemini als Spracherkennung gewaehlt ist (wie stt._cloud_enabled)."""
     engine = (settings.stt_engine or "auto").strip().lower()
-    if engine == "gemini":
+    if engine in ("gemini", "cloud", "api"):
         return True
-    return engine == "auto" and bool((settings.api_key or "").strip())
+    if engine == "auto":
+        # 'auto' meint Gemini nur, wenn der Endpunkt wirklich Gemini ist.
+        from jarvis.voice.cloud_stt import gemini_root
+        return bool(gemini_root(settings.api_base_url or ""))
+    return False
+
+
+def _use_gemini_stt(settings: Settings) -> bool:
+    """Ob die Spracherkennung tatsaechlich ueber Gemini laeuft."""
+    if settings.is_local_mode:
+        # Im lokalen Betrieb bleibt Whisper immer auf diesem PC.
+        return False
+    if not (settings.api_key or "").strip():
+        return False
+    return _wants_gemini_stt(settings)
 
 
 def _check_llm(settings: Settings) -> Tuple[bool, str]:
@@ -37,14 +51,19 @@ def _check_llm(settings: Settings) -> Tuple[bool, str]:
     try:
         response = requests.get(url, headers=headers, timeout=5)
         ms = int((time.monotonic() - started) * 1000)
-        if response.status_code >= 500:
-            return False, f"Server antwortet mit Fehler {response.status_code}"
+        status = response.status_code
+        if status >= 500:
+            return False, f"Server antwortet mit Fehler {status}"
+        if status in (401, 403):
+            return False, f"API-Schluessel ungueltig oder ohne Zugriff (HTTP {status})"
+        if status == 404:
+            return False, "Modell-Endpunkt nicht gefunden (HTTP 404) - api_base_url pruefen"
         return True, f"Verbindung steht, {ms} Millisekunden"
     except Exception as exc:
-        hint = ""
         if settings.is_local_mode:
-            hint = " (der lokale Server startet erst bei der ersten Anfrage)"
-        return False, f"keine Verbindung: {type(exc).__name__}{hint}"
+            # Normal: der lokale Server startet erst bei der ersten Anfrage.
+            return True, "lokaler Server ist im Ruhezustand (startet bei der ersten Anfrage)"
+        return False, f"keine Verbindung: {type(exc).__name__}"
 
 
 # "2026-11-29 19:39:42,262 [ERROR] jarvis: ..." -> nur die Meldung.
@@ -93,6 +112,8 @@ def self_check() -> Tuple[bool, str]:
     model = (settings.model_name or "").strip()
     if settings.is_local_mode:
         model = os.path.basename(settings.local_model_file or "") or model
+    else:
+        model = settings.effective_model
     model = model or "unbekannt"
 
     reachable, connection = _check_llm(settings)
@@ -103,7 +124,8 @@ def self_check() -> Tuple[bool, str]:
         problems.append("Es ist kein lokales Modell ausgewaehlt")
 
     stt = "Gemini" if _use_gemini_stt(settings) else "Whisper lokal"
-    if stt == "Gemini" and not (settings.api_key or "").strip():
+    if (_wants_gemini_stt(settings) and not settings.is_local_mode
+            and not (settings.api_key or "").strip()):
         problems.append("Fuer die Gemini-Erkennung fehlt der API-Schluessel")
 
     voice = f"{settings.tts_engine}"

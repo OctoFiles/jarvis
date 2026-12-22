@@ -1,7 +1,12 @@
 """Icons fuer alle Aktionen der Oberflaeche.
 
-Alle Symbole kommen aus der Windows-Icon-Schrift (Segoe Fluent Icons, auf
-Windows 10 als Segoe MDL2 Assets vorhanden). Das hat drei Vorteile:
+Windows: alle Symbole kommen aus der Icon-Schrift (Segoe Fluent Icons, auf
+Windows 10 als Segoe MDL2 Assets vorhanden). Linux hat diese Schrift nicht -
+ohne Rueckfall erscheint dort nur ein leeres Kaestchen. Deshalb gibt es fuer
+Linux eine zweite Tabelle mit Unicode-Symbolen aus der Grundschrift
+(DejaVu Sans/Noto Sans decken den Block der geometrischen Zeichen ab).
+
+Gemeinsam gilt:
 
 * keine Bilddateien, keine Lizenzfragen, keine Skalierungsprobleme,
 * dieselbe Strichstaerke wie die uebrige Oberflaeche,
@@ -22,6 +27,8 @@ from jarvis.gui.plasma.palette import C_AMBER, C_AMBER_HOT, C_AMBER_MID
 
 # Reihenfolge = Vorliebe. Windows 11 hat Fluent Icons, Windows 10 MDL2.
 FONT_FAMILIES = ("Segoe Fluent Icons", "Segoe MDL2 Assets", "Segoe UI Symbol")
+# Linux: normale Textschriften mit guter Symbol-Abdeckung.
+FALLBACK_FAMILIES = ("DejaVu Sans", "Noto Sans", "Liberation Sans")
 
 # Semantischer Name -> Codepunkt. Namen beschreiben die Aktion, nicht das
 # Bild: wird ein Symbol getauscht, aendert sich nur diese Tabelle.
@@ -55,6 +62,38 @@ GLYPHS: dict[str, str] = {
     "activity": "\ue9d2",
 }
 
+# Linux-Rueckfall: Unicode-Symbole, die DejaVu Sans/Noto Sans sicher zeigen.
+# Semantic identisch zu GLYPHS, nur ohne Windows-Icon-Schrift.
+GLYPHS_LINUX: dict[str, str] = {
+    "mic": "\u25c9",        # ◉
+    "volume": "\u266b",     # ♫
+    "mute": "\u25cc",       # ◌
+    "stop": "\u25a0",       # ■
+    "gear": "\u2699",       # ⚙
+    "trash": "\u2716",      # ✖
+    "send": "\u25b6",       # ▶
+    "up": "\u25b2",         # ▲
+    "down": "\u25bc",       # ▼
+    "close": "\u2715",      # ✕
+    "copy": "\u29c9",       # ⧉
+    "save": "\u25a3",       # ▣
+    "refresh": "\u21bb",    # ↻
+    "check": "\u2713",      # ✓
+    "open": "\u2197",       # ↗
+    "play": "\u25b6",       # ▶
+    "info": "\u24d8",       # ⓘ
+    "moon": "\u263e",       # ☾
+    "chart": "\u25a5",      # ▥
+    "search": "\u2315",     # ⌕
+    "doc": "\u25a4",        # ▤
+    "folder": "\u25a6",     # ▦
+    "download": "\u2913",   # ⤓
+    "help": "?",
+    "person": "\u263a",     # ☺
+    "monitor": "\u25ad",    # ▭
+    "activity": "\u223f",   # ∿
+}
+
 # Welche Aktion gehoert zu welchem Ast der Mindmap?
 BRANCH_ICONS: dict[str, str] = {
     "system": "monitor",
@@ -66,24 +105,44 @@ BRANCH_ICONS: dict[str, str] = {
 }
 
 
-def available() -> bool:
-    """Ist eine der Icon-Schriften installiert?"""
-    from PySide6.QtGui import QFontDatabase
+@lru_cache(maxsize=4)
+def _icon_font_installed() -> bool:
+    """Ist eine der Windows-Icon-Schriften vorhanden?"""
+    try:
+        from PySide6.QtGui import QFontDatabase
 
-    families = set(QFontDatabase.families())
+        families = set(QFontDatabase.families())
+    except Exception:
+        return False
     return any(name in families for name in FONT_FAMILIES)
+
+
+def available() -> bool:
+    """Kann Jarvis Symbole zeichnen?
+
+    Windows: nur mit installierter Icon-Schrift. Linux: immer - dort greifen
+    die Unicode-Rueckfallzeichen (DejaVu Sans/Noto Sans).
+    """
+    from jarvis.utils import platform_compat
+
+    if platform_compat.IS_WINDOWS:
+        return _icon_font_installed()
+    return True
 
 
 def font(size: int) -> QFont:
     """Icon-Schrift in der gewuenschten Pixelgroesse (mit Fallback-Kette)."""
     face = QFont()
-    face.setFamilies(list(FONT_FAMILIES))
+    face.setFamilies(list(FONT_FAMILIES if _icon_font_installed()
+                          else FALLBACK_FAMILIES))
     face.setPixelSize(max(6, int(size)))
     return face
 
 
 def glyph(name: str, fallback: str = "\u25cf") -> str:
-    """Codepunkt zu einem Namen (``fallback`` bei unbekanntem Namen)."""
+    """Zeichen zu einem Namen (``fallback`` bei unbekanntem Namen)."""
+    if not _icon_font_installed():
+        return GLYPHS_LINUX.get(name, fallback)
     return GLYPHS.get(name, fallback)
 
 

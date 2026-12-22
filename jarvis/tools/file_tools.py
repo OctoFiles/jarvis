@@ -43,6 +43,18 @@ MAX_READ_CHARS = 6000
 PROFILE_FOLDERS = ("Documents", "Desktop", "Downloads", "Pictures",
                    "Music", "Videos")
 
+# Linux (KDE/GNOME mit deutscher Locale) legt Benutzerordner lokalisiert an.
+_LOCALIZED_PROFILE_FOLDERS = {
+    "Documents": ("Dokumente",),
+    "Desktop": ("Schreibtisch",),
+    "Pictures": ("Bilder",),
+    "Music": ("Musik",),
+}
+_XDG_PROFILE_KEYS = {
+    "Documents": "documents", "Desktop": "desktop", "Downloads": "download",
+    "Pictures": "pictures", "Music": "music", "Videos": "videos",
+}
+
 # Deutsche Alltagsnamen -> echter Windows-Benutzerordner. So funktioniert
 # "liste Dateien in Dokumente" ohne dass das Modell den vollen Pfad kennt.
 _PROFILE_ALIASES = {
@@ -54,6 +66,47 @@ _PROFILE_ALIASES = {
     "musik": "Music", "music": "Music",
     "videos": "Videos", "video": "Videos",
 }
+
+
+def _xdg_user_dir(canonical: str) -> Optional[str]:
+    """Eigenen Benutzerordner aus ~/.config/user-dirs.dirs lesen (XDG)."""
+    key = _XDG_PROFILE_KEYS.get(canonical)
+    if not key:
+        return None
+    cfg_home = os.environ.get("XDG_CONFIG_HOME") or os.path.join(
+        os.path.expanduser("~"), ".config")
+    wanted = f"XDG_{key.upper()}_DIR="
+    try:
+        with open(os.path.join(cfg_home, "user-dirs.dirs"), "r",
+                  encoding="utf-8", errors="ignore") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line.startswith(wanted):
+                    continue
+                value = line[len(wanted):].strip().strip('"')
+                if value.startswith("$HOME"):
+                    value = os.path.expanduser("~") + value[5:]
+                if value and os.path.isabs(value):
+                    return value
+    except OSError:
+        pass
+    return None
+
+
+def _profile_dir(canonical: str) -> Path:
+    """Echter Benutzerordner zu 'Documents'/'Desktop'/... (sprachabhaengig)."""
+    home = Path(os.path.expanduser("~"))
+    candidates: List[str] = []
+    xdg = _xdg_user_dir(canonical)
+    if xdg:
+        candidates.append(xdg)
+    candidates.append(str(home / canonical))
+    for localized in _LOCALIZED_PROFILE_FOLDERS.get(canonical, ()):
+        candidates.append(str(home / localized))
+    for candidate in candidates:
+        if candidate and os.path.isdir(candidate):
+            return Path(candidate)
+    return home / canonical
 
 
 def _expand_profile_alias(raw: str) -> str:
@@ -68,11 +121,53 @@ def _expand_profile_alias(raw: str) -> str:
             low = text.lower()
             break
     if low in _PROFILE_ALIASES:
-        return str(Path(os.path.expanduser("~")) / _PROFILE_ALIASES[low])
+        return str(_profile_dir(_PROFILE_ALIASES[low]))
     parts = Path(text).parts
     if parts and parts[0].lower() in _PROFILE_ALIASES:
-        return str(Path(os.path.expanduser("~")) / _PROFILE_ALIASES[parts[0].lower()]
+        return str(_profile_dir(_PROFILE_ALIASES[parts[0].lower()])
                    / Path(*parts[1:]))
+    return text
+
+
+def _prepare_path_text(raw: str) -> str:
+    """Pfadtext aufbereiten: Alias, ~, Umgebungsvariablen, Windows-Schreibweise."""
+    text = str(raw or "").strip().strip('"')
+    if not text:
+        return text
+    text = _expand_profile_alias(text)
+    if os.name != "nt":
+        # Windows-Laufwerkspfad (C:/...) ist unter Linux kein gueltiger Pfad -
+        # nicht versehentlich relativ zum Workspace aufloesen.
+        if re.match(r"^[A-Za-z]:[\\/]", text):
+            text = "/" + text
+        low = text.lower()
+        for var, target in (
+            ("%userprofile%", "~"), ("%homepath%", "~"),
+            ("%appdata%", "~/AppData/Roaming"),
+            ("%localappdata%", "~/AppData/Local"),
+        ):
+            if low.startswith(var):
+                text = target + text[len(var):]
+                break
+        if "\\" in text:
+            text = text.replace("\\", "/")
+    text = os.path.expandvars(os.path.expanduser(text))
+    if os.name != "nt":
+        # "~/Documents/x" soll auch auf deutsch lokalisierten Systemen
+        # (~/Dokumente/x) funktionieren - und umgekehrt.
+        home = os.path.expanduser("~").rstrip("/")
+        prefix = home + "/"
+        if text.startswith(prefix):
+            head, _, tail = text[len(prefix):].partition("/")
+            canonical = None
+            for canon, localized in _LOCALIZED_PROFILE_FOLDERS.items():
+                if head == canon or head in localized:
+                    canonical = canon
+                    break
+            if canonical is not None:
+                folder = _profile_dir(canonical)
+                if folder.name != head and folder.is_dir():
+                    text = str(folder) + ("/" + tail if tail else "")
     return text
 
 
@@ -87,9 +182,8 @@ def allowed_roots() -> list[Path]:
         roots.append(workspace_dir().resolve())
     except OSError:
         pass
-    home = Path(os.path.expanduser("~"))
     for name in PROFILE_FOLDERS:
-        folder = home / name
+        folder = _profile_dir(name)
         try:
             resolved = folder.resolve()
         except OSError:
@@ -109,7 +203,7 @@ def resolve_path(raw_path: str) -> Path:
     raw = str(raw_path or "").strip().strip('"')
     if not raw:
         raise ValueError("Leerer Pfad.")
-    expanded = os.path.expandvars(os.path.expanduser(_expand_profile_alias(raw)))
+    expanded = _prepare_path_text(raw)
     candidate = Path(expanded)
     workspace = workspace_dir().resolve()
     if not candidate.is_absolute():
@@ -131,6 +225,37 @@ def resolve_path(raw_path: str) -> Path:
         raise ValueError(
             f"Dateityp '{resolved.suffix or '?'}' ist nicht erlaubt. "
             f"Erlaubt: {', '.join(sorted(ALLOWED_EXTENSIONS))}"
+        )
+    return resolved
+
+
+def resolve_existing_path(raw_path: str) -> Path:
+    """Loest einen Pfad fuer reine Existenz-/Lesezwecke auf (Safety-Gate).
+
+    Wie ``resolve_path`` (nur erlaubte Ordner, keine Anmeldedaten), aber ohne
+    die Lese-/Schreib-Endungsallowlist. Fuer Tools, die Dokumente (PDF, DOCX,
+    XLSX) oder Ordner nur pruefen/lesen duerfen, ohne sie zu veraendern.
+    """
+    raw = str(raw_path or "").strip().strip('"')
+    if not raw:
+        raise ValueError("Leerer Pfad.")
+    expanded = _prepare_path_text(raw)
+    candidate = Path(expanded)
+    workspace = workspace_dir().resolve()
+    if not candidate.is_absolute():
+        candidate = workspace / candidate
+    resolved = candidate.resolve()
+    if not _inside_allowed(resolved):
+        raise ValueError(
+            f"Zugriff verweigert: '{raw}' liegt ausserhalb der erlaubten Ordner "
+            "(Arbeitsordner, Dokumente, Desktop, Downloads, Bilder, Musik, "
+            "Videos). Das ist keine fehlende Systemberechtigung - bitte einen "
+            "dieser Ordner nennen."
+        )
+    if is_credential_path(str(resolved)):
+        raise ValueError(
+            "Zugriff verweigert: Passwoerter oder Anmeldedaten duerfen aus "
+            "Sicherheitsgruenden weder gelesen noch veraendert werden."
         )
     return resolved
 
@@ -188,7 +313,7 @@ def _display_path(path: Path) -> str:
         except ValueError:
             pass
     try:
-        return "~\\" + str(path.relative_to(Path(os.path.expanduser("~"))))
+        return "~" + os.sep + str(path.relative_to(Path(os.path.expanduser("~"))))
     except ValueError:
         return str(path)
 
@@ -202,15 +327,16 @@ def _resolve_list_roots(raw_path: str, searching: bool) -> Tuple[list[Path], str
     erlaubte Benutzerbereich (Dokumente, Desktop, Downloads ...) durchsucht.
     """
     base = workspace_dir().resolve()
-    requested = _expand_profile_alias(str(raw_path or "").strip().strip('"'))
-    if not requested:
+    raw_requested = str(raw_path or "").strip().strip('"')
+    if not raw_requested:
         roots = allowed_roots() if searching else [base]
         if len(roots) == 1:
             scope = str(roots[0])
         else:
             scope = ", ".join(root.name for root in roots)
         return roots, scope
-    expanded = os.path.expandvars(os.path.expanduser(requested))
+    requested = _prepare_path_text(raw_requested)
+    expanded = requested
     home = Path(os.path.expanduser("~")).resolve()
     candidate = Path(expanded)
     if not candidate.is_absolute():
@@ -587,7 +713,10 @@ def read_file(path: str) -> Tuple[bool, str]:
     if not target.is_file():
         return False, f"Datei nicht gefunden: {target.name}. Nutze list_files fuer den Ueberblick."
     try:
-        content = target.read_text(encoding="utf-8", errors="replace")
+        # Nur den sichtbaren Ausschnitt lesen (nicht die ganze Datei in den
+        # Speicher laden - grosse Logs wuerden sonst RAM kosten).
+        with open(target, "r", encoding="utf-8", errors="replace") as fh:
+            content = fh.read(MAX_READ_CHARS + 1)
     except Exception as exc:
         return False, f"Datei konnte nicht gelesen werden: {exc}"
     note = ""
@@ -632,10 +761,70 @@ def append_file(path: str, content: str) -> Tuple[bool, str]:
         target.parent.mkdir(parents=True, exist_ok=True)
         with open(target, "a", encoding="utf-8") as fh:
             fh.write(str(content or ""))
+        latest_item.remember_item(target.name, str(target))
         size = target.stat().st_size
         return True, f"Text an '{target.name}' angehaengt (gesamt: {size} Bytes)."
     except Exception as exc:
         return False, f"Anhaengen fehlgeschlagen: {exc}"
+
+
+def replace_in_file(path: str, find: str, replace: str, all: bool = False) -> Tuple[bool, str]:
+    """Ersetzt gezielt einen Text-Schnipsel in einer bestehenden Textdatei.
+
+    ``find`` muss exakt vorkommen. Ohne ``all=True`` muss der Schnipsel genau
+    einmal vorkommen (sonst ist die Stelle mehrdeutig und es wird nichts
+    geaendert). Geschrieben wird atomar ueber eine temporaere Datei im selben
+    Ordner, damit die Datei bei einem Fehler nicht halb kaputt bleibt.
+    """
+    import tempfile
+
+    needle = str(find if find is not None else "")
+    replacement = str(replace if replace is not None else "")
+    if not needle:
+        return False, "Der zu suchende Text (find) ist leer."
+    try:
+        target = resolve_path(path)
+    except ValueError as exc:
+        return False, str(exc)
+    if not target.is_file():
+        return False, f"Datei nicht gefunden: {target.name}. Nutze list_files fuer den Ueberblick."
+    try:
+        content = target.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return False, f"'{target.name}' ist keine UTF-8-Textdatei und kann nicht per Textersetzung bearbeitet werden."
+    except Exception as exc:
+        return False, f"Datei konnte nicht gelesen werden: {exc}"
+    count = content.count(needle)
+    if count == 0:
+        return False, ("Text nicht gefunden in '" + target.name + "'. "
+                       "Bitte den exakten Ausschnitt inkl. Leerzeichen/Zeilenumbruechen angeben.")
+    if not all and count != 1:
+        return False, (f"Text kommt {count}-mal in '{target.name}' vor - nicht eindeutig. "
+                       "Bitte mehr Kontext angeben oder all=true setzen, um alle Stellen zu ersetzen.")
+    updated = content.replace(needle, replacement) if all else content.replace(needle, replacement, 1)
+    if updated == content:
+        return True, f"Keine Aenderung in '{target.name}' (Text war bereits identisch)."
+    temp_path = ""
+    try:
+        fd, temp_path = tempfile.mkstemp(prefix=".jarvis_tmp_", dir=str(target.parent))
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(updated)
+        try:
+            os.chmod(temp_path, target.stat().st_mode & 0o7777)
+        except OSError:
+            pass
+        os.replace(temp_path, target)
+        temp_path = ""
+    except Exception as exc:
+        if temp_path:
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+        return False, f"Aenderung konnte nicht geschrieben werden: {exc}"
+    latest_item.remember_item(target.name, str(target))
+    replaced = count if all else 1
+    return True, f"{replaced} Stelle(n) in '{target.name}' ersetzt (jetzt {target.stat().st_size} Bytes)."
 
 
 def create_folder(path: str) -> Tuple[bool, str]:
@@ -645,13 +834,23 @@ def create_folder(path: str) -> Tuple[bool, str]:
         return False, "Leerer Pfad."
     base = workspace_dir().resolve()
     try:
-        target = (base / raw).resolve() if not Path(raw).is_absolute() else Path(raw).resolve()
-        if base not in target.parents and target != base:
-            return False, f"Zugriff verweigert: '{raw}' liegt ausserhalb des Arbeitsverzeichnisses."
+        prepared = _prepare_path_text(raw)
+        target = Path(prepared)
+        target = target.resolve() if target.is_absolute() else (base / target).resolve()
+        if not _inside_allowed(target):
+            return False, (
+                f"Zugriff verweigert: '{raw}' liegt ausserhalb der erlaubten Ordner "
+                "(Arbeitsordner, Dokumente, Desktop, Downloads, Bilder, Musik, "
+                "Videos)."
+            )
+        if is_credential_path(str(target)):
+            return False, (
+                "Zugriff verweigert: Passwoerter oder Anmeldedaten duerfen aus "
+                "Sicherheitsgruenden nicht veraendert werden."
+            )
         target.mkdir(parents=True, exist_ok=True)
         latest_item.remember_item(target.name, str(target))
-        rel = target.relative_to(base)
-        return True, f"Ordner '{rel}' ist bereit."
+        return True, f"Ordner '{_display_path(target)}' ist bereit."
     except Exception as exc:
         return False, f"Ordner konnte nicht erstellt werden: {exc}"
 
@@ -674,7 +873,7 @@ def _target_path(destination: str) -> Tuple[Optional[Path], Optional[str]]:
     dst_raw = str(destination or "").strip().strip('"')
     if not dst_raw:
         return None, "Kein Zielpfad angegeben."
-    dst = Path(dst_raw)
+    dst = Path(_prepare_path_text(dst_raw))
     base = workspace_dir().resolve()
     dst = dst.resolve() if dst.is_absolute() else (base / dst).resolve()
     if not _inside_allowed(dst):
@@ -682,6 +881,11 @@ def _target_path(destination: str) -> Tuple[Optional[Path], Optional[str]]:
             f"Zugriff verweigert: Zielpfad '{dst_raw}' liegt ausserhalb der "
             "erlaubten Ordner (Arbeitsordner, Dokumente, Desktop, Downloads, "
             "Bilder, Musik, Videos)."
+        )
+    if is_credential_path(str(dst)):
+        return None, (
+            "Zugriff verweigert: Passwoerter oder Anmeldedaten duerfen aus "
+            "Sicherheitsgruenden nicht veraendert werden."
         )
     if dst.suffix.lower() not in ALLOWED_EXTENSIONS:
         return None, f"Ziel-Dateityp '{dst.suffix or '?'}' ist nicht erlaubt."
@@ -755,16 +959,9 @@ def move_file(source: str, destination: str) -> Tuple[bool, str]:
     """Verschiebt/benennt eine Datei innerhalb des Workspaces um."""
     try:
         src = resolve_path(source)
-        dst_raw = str(destination or "").strip().strip('"')
-        if not dst_raw:
-            return False, "Kein Zielpfad angegeben."
-        base = workspace_dir().resolve()
-        dst = Path(dst_raw)
-        dst = dst.resolve() if dst.is_absolute() else (base / dst).resolve()
-        if base not in dst.parents and dst != base:
-            return False, "Ziel liegt ausserhalb des Arbeitsverzeichnisses."
-        if dst.suffix.lower() not in ALLOWED_EXTENSIONS:
-            return False, f"Ziel-Dateityp '{dst.suffix or '?'}' ist nicht erlaubt."
+        dst, dst_err = _target_path(destination)
+        if dst_err is not None:
+            return False, dst_err
         if not src.is_file():
             return False, f"Quelldatei nicht gefunden: {src.name}."
         if dst.exists():
@@ -773,7 +970,7 @@ def move_file(source: str, destination: str) -> Tuple[bool, str]:
         src.rename(dst)
         latest_item.forget_item(str(src))
         latest_item.remember_item(dst.name, str(dst))
-        return True, f"'{src.name}' verschoben nach '{dst.relative_to(base)}'."
+        return True, f"'{src.name}' verschoben nach '{_display_path(dst)}'."
     except ValueError as exc:
         return False, str(exc)
     except Exception as exc:
@@ -781,16 +978,24 @@ def move_file(source: str, destination: str) -> Tuple[bool, str]:
 
 
 def move_to_recycle_bin(source: str) -> Tuple[bool, str]:
-    """Verschiebt eine Datei in den Windows-Papierkorb (nicht endgueltig loeschbar)."""
+    """Verschiebt eine Datei in den Papierkorb (nicht endgueltig loeschbar)."""
     src, src_err = _source_file(source)
     if src_err is not None:
         return False, src_err
+    from jarvis.utils import platform_compat
+
+    if platform_compat.IS_LINUX:
+        ok, message = platform_compat.trash_path(str(src))
+        if ok:
+            latest_item.forget_item(str(src))
+        return ok, message
     try:
         import subprocess
 
+        safe_src = str(src).replace("'", "''")
         ps_script = (
             "Add-Type -AssemblyName Microsoft.VisualBasic; "
-            f"[Microsoft.VisualBasic.FileIO.FileSystem]::MoveFileToRecycleBin('{src}')"
+            f"[Microsoft.VisualBasic.FileIO.FileSystem]::MoveFileToRecycleBin('{safe_src}')"
         )
         proc = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps_script],
@@ -866,20 +1071,24 @@ def unzip_file(zippfad: str, zielordner: str) -> Tuple[bool, str]:
     raw_zip = str(zippfad or "").strip().strip('"')
     if not raw_zip:
         return False, "Kein Zip-Pfad angegeben."
-    zip_path = Path(raw_zip)
+    zip_path = Path(_prepare_path_text(raw_zip))
     resolved_zip = zip_path.resolve() if zip_path.is_absolute() else (workspace_dir().resolve() / zip_path).resolve()
     if not _inside_allowed(resolved_zip):
         return False, f"Zugriff verweigert: Zip-Pfad '{raw_zip}' liegt ausserhalb der erlaubten Ordner."
+    if is_credential_path(str(resolved_zip)):
+        return False, "Zugriff verweigert: Passwoerter oder Anmeldedaten duerfen aus Sicherheitsgruenden nicht gelesen werden."
     if not resolved_zip.is_file():
         return False, f"Zip-Datei nicht gefunden: {resolved_zip.name}."
     raw_target = str(zielordner or "").strip().strip('"')
     if not raw_target:
         return False, "Kein Zielordner angegeben."
     base_w = workspace_dir().resolve()
-    t = Path(raw_target)
+    t = Path(_prepare_path_text(raw_target))
     t = t.resolve() if t.is_absolute() else (base_w / t).resolve()
     if not _inside_allowed(t):
         return False, f"Zugriff verweigert: Zielordner '{zielordner}' liegt ausserhalb der erlaubten Ordner."
+    if is_credential_path(str(t)):
+        return False, "Zugriff verweigert: Zielordner liegt in einem Bereich mit Passwoertern oder Anmeldedaten."
     try:
         with zipfile.ZipFile(resolved_zip, "r") as zf:
             names = zf.namelist()
@@ -930,11 +1139,13 @@ def find_duplicates(zielordner: str, mode: str = "hash") -> Tuple[bool, str]:
     raw = str(zielordner or "").strip().strip('"')
     if not raw:
         return False, "Kein Ordner angegeben."
-    folder = Path(raw)
+    folder = Path(_prepare_path_text(raw))
     base_w = workspace_dir().resolve()
     f = folder.resolve() if folder.is_absolute() else (base_w / folder).resolve()
     if not _inside_allowed(f):
         return False, f"Zugriff verweigert: Ordner '{raw}' liegt ausserhalb der erlaubten Ordner."
+    if is_credential_path(str(f)):
+        return False, "Zugriff verweigert: Passwoerter oder Anmeldedaten duerfen aus Sicherheitsgruenden nicht gelesen werden."
     if not f.is_dir():
         return False, f"Ordner nicht gefunden: {f.name}."
     deadline = time.monotonic() + SEARCH_MAX_SECONDS
@@ -944,12 +1155,16 @@ def find_duplicates(zielordner: str, mode: str = "hash") -> Tuple[bool, str]:
         if time.monotonic() > deadline:
             break
         scanned += 1
-        if not item.is_file():
+        try:
+            if not item.is_file():
+                continue
+            size = int(item.stat().st_size)
+        except OSError:
             continue
         h = _hash_file(item)
         if not h:
             continue
-        groups.setdefault(h, []).append((item, int(item.stat().st_size)))
+        groups.setdefault(h, []).append((item, size))
     duplicates = {h: entries for h, entries in groups.items() if len(entries) > 1}
     if not duplicates:
         return True, f"Keine Duplikate gefunden in '{f.name}' ({scanned} Dateien geprueft)."
@@ -985,6 +1200,10 @@ def _detect_file_format(head: bytes, size: int) -> str:
     """Erkennt Dateiformat anhand von Signatur/Headern (read-only, begrenzt)."""
     if size <= 0:
         return "leer"
+    if len(head) >= 262 and head[257:262] == b"ustar":
+        return "TAR"
+    if len(head) >= 12 and head[4:8] == b"ftyp":
+        return "MP4"
     for magic, name in _BINARY_MAGIC:
         if head.startswith(magic):
             return name
@@ -1003,7 +1222,7 @@ def binary_info(path: str) -> Tuple[bool, str]:
     raw = str(path or "").strip().strip('"')
     if not raw:
         return False, "Leerer Pfad."
-    candidate = Path(raw)
+    candidate = Path(_prepare_path_text(raw))
     base_w = workspace_dir().resolve()
     resolved = candidate.resolve() if candidate.is_absolute() else (base_w / candidate).resolve()
     if not _inside_allowed(resolved):

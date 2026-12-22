@@ -16,21 +16,24 @@ import threading
 from jarvis.utils.logger import log
 from jarvis.tts.ffmpeg_util import find_ffmpeg
 
-DEFAULT_VOICE = "de-DE-ConradNeural"
+DEFAULT_VOICE = "de-DE-FlorianMultilingualNeural"
 SYNTH_TIMEOUT = 15.0  # Sekunden; danach Fallback (verhindert Haenger bei Netzproblemen)
 FFMPEG_TIMEOUT = 15.0
 _missing_warned = False
 
 # Verfuegbare deutsche Edge-TTS-Stimmen (Name, Beschreibung).
 EDGE_VOICES = [
-    ("de-DE-ConradNeural", "Conrad - maennlich, tief (klassisch)"),
-    ("de-DE-FlorianMultilingualNeural", "Florian - maennlich, warm"),
-    ("de-DE-KillianNeural", "Killian - maennlich, klar"),
-    ("de-AT-JonasNeural", "Jonas - oesterreichisch, maennlich"),
-    ("de-CH-JanNeural", "Jan - schweizerisch, maennlich"),
-    ("de-DE-KatjaNeural", "Katja - weiblich, natuerlich"),
-    ("de-DE-AmalaNeural", "Amala - weiblich, multilingual"),
-    ("de-AT-IngridNeural", "Ingrid - oesterreichisch, weiblich"),
+    ("de-DE-FlorianMultilingualNeural", "Florian – Jarvis-Stimme, männlich, warm"),
+    ("de-DE-ConradNeural", "Conrad – männlich, tief (klassisch)"),
+    ("de-DE-ChristophNeural", "Christoph – männlich, ruhig"),
+    ("de-DE-KillianNeural", "Killian – männlich, klar"),
+    ("de-DE-TanjaNeural", "Tanja – weiblich, freundlich"),
+    ("de-DE-KatjaNeural", "Katja – weiblich, natürlich"),
+    ("de-DE-AmalaNeural", "Amala – weiblich, multilingual"),
+    ("de-AT-JonasNeural", "Jonas – österreichisch, männlich"),
+    ("de-AT-IngridNeural", "Ingrid – österreichisch, weiblich"),
+    ("de-CH-JanNeural", "Jan – schweizerisch, männlich"),
+    ("de-CH-LeniNeural", "Leni – schweizerisch, weiblich"),
 ]
 
 

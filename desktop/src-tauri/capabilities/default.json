@@ -1,11 +1,24 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Grundrechte fuer das Jarvis-Hauptfenster",
+  "description": "Grundrechte fuer das Jarvis-Hauptfenster und die Pop-outs",
   "windows": [
-    "main"
+    "main",
+    "widget",
+    "phone-popout-screen",
+    "phone-popout-camera"
   ],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:8538/*",
+      "http://127.0.0.1:8537/*"
+    ]
+  },
   "permissions": [
-    "core:default"
+    "core:default",
+    "core:window:allow-is-fullscreen",
+    "core:window:allow-set-fullscreen",
+    "app-commands",
+    "phone-popout"
   ]
 }

@@ -120,6 +120,19 @@ def test_long_pause_ends_capture():
     assert 3.0 < audio.size / SAMPLE_RATE < 4.2, audio.size / SAMPLE_RATE
 
 
+class FakeStreamGate:
+    """Gate-Stream mit festen Pegeln fuer die VAD-Aufnahme."""
+
+    def __init__(self, levels):
+        self.frames = [
+            np.full(1280, int(level * 32768), dtype=np.int16)
+            for level in levels
+        ]
+
+    def read_frame(self, timeout=0.1):
+        return self.frames.pop(0) if self.frames else None
+
+
 class FakeGate:
     """Minimaler Ersatz fuer das Hotword-Gate (nur die Barge-In-Schnittstelle)."""
 
@@ -163,6 +176,77 @@ def test_barge_in_starts_with_empty_queue():
     assert not interrupts
 
 
+def _fake_clock():
+    clock = [0.0]
+
+    def tick():
+        clock[0] += 0.1
+        return clock[0]
+
+    return tick
+
+
+def test_gate_capture_ends_after_speech():
+    """Die Gate-Aufnahme endet nach der Sprache, nicht erst beim Limit."""
+    levels = [0.0005] * 24 + [0.08] * 20 + [0.0005] * 40
+    voice = _controller(_settings(silence_after_speech=1.0))
+    voice._enabled = True
+    with mock.patch.object(ctrl.time, "monotonic", side_effect=_fake_clock()):
+        status, audio = voice._capture_from_gate(FakeStreamGate(levels))
+    assert status == "ok", status
+    assert voice.last_capture_end_reason in ("Ruhe", "Sprachspitze"), \
+        voice.last_capture_end_reason
+    seconds = audio.size / SAMPLE_RATE
+    assert 3.0 < seconds < 8.5, f"Aufnahme zu lang/zu kurz: {seconds:.1f} s"
+
+
+def test_gate_short_pause_is_bridged():
+    """Eine kurze Pause unter der Ruhezeit beendet die Gate-Aufnahme nicht."""
+    levels = ([0.0005] * 24 + [0.08] * 20 + [0.0005] * 10
+              + [0.08] * 20 + [0.0005] * 40)
+    voice = _controller(_settings(silence_after_speech=2.6))
+    voice._enabled = True
+    with mock.patch.object(ctrl.time, "monotonic", side_effect=_fake_clock()):
+        status, audio = voice._capture_from_gate(FakeStreamGate(levels))
+    assert status == "ok", status
+    seconds = audio.size / SAMPLE_RATE
+    # Beide Sprachbloecke muessen enthalten sein (sonst wurde mitten im
+    # Satz abgeschnitten).
+    assert 5.5 < seconds < 9.5, f"Aufnahme zu kurz: {seconds:.1f} s"
+
+
+def test_gate_capture_respects_hard_limit():
+    """Eine Einzelaufnahme endet auch bei Dauer-Sprache nach dem harten Limit."""
+    levels = [0.0005] * 24 + [0.08] * 200
+    voice = _controller(_settings(silence_after_speech=2.6))
+    voice._enabled = True
+    with mock.patch.object(ctrl.time, "monotonic", side_effect=_fake_clock()):
+        status, audio = voice._capture_from_gate(
+            FakeStreamGate(levels), hard_limit=12.0)
+    assert status == "ok", status
+    assert voice.last_capture_end_reason == "Limit", \
+        voice.last_capture_end_reason
+    seconds = audio.size / SAMPLE_RATE
+    assert seconds < 20.0, f"Einzelaufnahme lief zu lange: {seconds:.1f} s"
+
+
+def test_hey_job_is_only_wake_word():
+    """'Hey, Job.' ist eine Wake-Variante und kein Befehl ans Modell."""
+    assert ctrl.contains_wake_word("Hey, Job.")
+    assert ctrl.strip_wake_word("Hey, Job.") == ""
+    assert ctrl.strip_wake_word("Hey, Job. Wie spaet ist es?") == \
+        "Wie spaet ist es?"
+
+
+def test_quiet_stop_is_ignored():
+    """Ein leises, halluziniertes 'Stop' darf die Antwort nicht killen."""
+    assert ctrl._is_quiet_stop("Stop.", np.zeros(16000, dtype=np.float32))
+    assert not ctrl._is_quiet_stop(
+        "Stop.", np.full(16000, 0.05, dtype=np.float32))
+    assert not ctrl._is_quiet_stop(
+        "das ist kein stopp", np.zeros(16000, dtype=np.float32))
+
+
 def test_pause_tolerance_from_settings():
     assert _controller(_settings(silence_after_speech=3.4))._pause_tolerance() == 3.4
     # Unsinnige Werte fallen auf den Standard zurueck statt zu blockieren.
@@ -202,6 +286,11 @@ def main() -> int:
         test_short_pause_is_bridged,
         test_long_pause_ends_capture,
         test_barge_in_starts_with_empty_queue,
+        test_gate_capture_ends_after_speech,
+        test_gate_short_pause_is_bridged,
+        test_gate_capture_respects_hard_limit,
+        test_hey_job_is_only_wake_word,
+        test_quiet_stop_is_ignored,
         test_pause_tolerance_from_settings,
         test_whisper_barge_in_needs_real_speech,
         test_single_word_hallucination_is_ignored,

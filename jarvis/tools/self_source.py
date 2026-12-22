@@ -66,6 +66,16 @@ def _static_tail(rel: str) -> Optional[str]:
     return None
 
 
+def _inside(path: str) -> bool:
+    """True, wenn der echte Pfad innerhalb des jarvis-Pakets liegt."""
+    try:
+        base = os.path.realpath(_pkg_root())
+        real = os.path.realpath(path)
+        return os.path.commonpath([base, real]) == base
+    except (ValueError, OSError):
+        return False
+
+
 def _backup(path: str, rel: str) -> None:
     try:
         stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -123,9 +133,9 @@ def read_source(name: str) -> Tuple[bool, str]:
         return False, ("Nur .py-Dateien und die Web-App (static/...) sind "
                        "lesbar. Beispiel: static/app.js oder tools/registry.py")
     path = os.path.join(_pkg_root(), rel)
-    real = os.path.realpath(path)
-    if not real.startswith(os.path.realpath(_pkg_root())):
+    if not _inside(path):
         return False, "Pfad liegt ausserhalb von Jarvis."
+    real = os.path.realpath(path)
     if not os.path.isfile(real):
         return False, f"'{rel}' existiert nicht."
     return True, _read_text(real)
@@ -166,9 +176,9 @@ def write_source(name: str, content: str) -> Tuple[bool, str]:
             "EXE neu gebaut werden. Fuer neue Faehigkeiten nimm create_tool."
         )
     path = os.path.join(_pkg_root(), rel)
-    real = os.path.realpath(path)
-    if not real.startswith(os.path.realpath(_pkg_root())):
+    if not _inside(path):
         return False, "Pfad liegt ausserhalb von Jarvis."
+    real = os.path.realpath(path)
     backup_text = None
     if os.path.isfile(real):
         _backup(real, rel)

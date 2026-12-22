@@ -15,6 +15,7 @@ from typing import Optional, Tuple
 
 from jarvis.config.settings import Settings, screenshots_dir, workspace_dir
 from jarvis.tools.safety import is_credential_path, is_dangerous_path
+from jarvis.utils import platform_compat
 from jarvis.utils.logger import log
 
 # Unterstuetzte Formate -> MIME-Typ
@@ -32,7 +33,9 @@ _SEARCH_DIRS = (
     screenshots_dir(),
     os.path.join(os.path.expanduser("~"), "Downloads"),
     os.path.join(os.path.expanduser("~"), "Pictures"),
+    os.path.join(os.path.expanduser("~"), "Bilder"),
     os.path.join(os.path.expanduser("~"), "Desktop"),
+    os.path.join(os.path.expanduser("~"), "Schreibtisch"),
     os.path.join(os.path.expanduser("~"), "OneDrive", "Bilder"),
     os.path.join(os.path.expanduser("~"), "OneDrive", "Pictures"),
 )
@@ -81,8 +84,6 @@ def find_image_file(name: str) -> Optional[str]:
 def _take_fresh_screenshot() -> Optional[str]:
     """Macht einen Screenshot des Hauptbildschirms (fuer 'Was ist jetzt zu sehen?')."""
     try:
-        import mss
-        import mss.tools
         from datetime import datetime
 
         from jarvis.config.settings import medal_thumbnails_dir
@@ -93,6 +94,15 @@ def _take_fresh_screenshot() -> Optional[str]:
             folder = screenshots_dir()
         path = os.path.join(
             folder, f"vision_{datetime.now():%Y%m%d_%H%M%S}.png")
+        if platform_compat.IS_LINUX:
+            # Linux/Wayland: spectacle/grim statt mss (mss liest nur X11).
+            if platform_compat.grab_screen_to_file(path):
+                return path
+            log.warning("Frischer Screenshot fehlgeschlagen (kein Bildschirm-Werkzeug)")
+            return None
+        import mss
+        import mss.tools
+
         with mss.mss() as sct:
             shot = sct.grab(sct.monitors[1])
             mss.tools.to_png(shot.rgb, shot.size, output=path)
@@ -145,7 +155,7 @@ def _resolve_path(pfad: str) -> Tuple[Optional[str], str]:
             return raw, ""
         return None, (
             f"Diesen Pfad lese ich aus Sicherheitsgruenden nicht: '{raw}'. "
-            "Erlaubt sind nur Bilddateien aus Downloads, Bilder, Desktop, "
+            "Erlaubt sind nur Bilddateien aus Downloads, Bilder, Schreibtisch, "
             "Screenshots oder dem Arbeitsverzeichnis."
         )
     if raw:
@@ -157,7 +167,7 @@ def _resolve_path(pfad: str) -> Tuple[Optional[str], str]:
         if hit and _is_allowed_image_path(hit):
             return hit, ""
         return None, (f"Ich konnte kein Bild mit dem Namen '{raw}' finden "
-                      "(gesucht in Downloads, Bilder, Desktop und Screenshots).")
+                      "(gesucht in Downloads, Bilder, Schreibtisch und Screenshots).")
     # Kein Pfad: frischen Screenshot vom aktuellen Bildschirm nehmen.
     fresh = _take_fresh_screenshot()
     if fresh and _is_allowed_image_path(fresh):
@@ -302,18 +312,30 @@ def analyze_image(pfad: str = "", frage: str = "") -> Tuple[bool, str]:
             return _local_description_safe(path)
 
     ensure_server = None
+    keepalive = None
+    model_name = settings.model_name
+    vision_model = getattr(settings, "vision_model", "")
     if local:
         # Hauptmodell kann selbst Bilder sehen (VL als Standardmodell).
+        # Lokal gilt der Alias des laufenden Servers - settings.model_name
+        # kann beim Wechsel der GGUF-Datei oder Speichern der Einstellungen
+        # davon abweichen (dann scheitert die Bild-Anfrage am Modellnamen).
         from jarvis.ai.local_server import get_local_server
 
-        ensure_server = get_local_server(settings).ensure_ready
+        server = get_local_server(settings)
+        model_name = server.model_id() or settings.model_name
+        vision_model = ""
+        ensure_server = server.ensure_ready
+        keepalive = server.touch
     client = LMStudioClient(
         settings.base_url,
-        settings.model_name,
+        model_name,
         api_key="" if local else settings.api_key,
         timeout=120,
-        vision_model=getattr(settings, "vision_model", ""),
+        vision_model=vision_model,
         reasoning_effort="" if local else getattr(settings, "reasoning_effort", ""),
+        ensure_server=ensure_server,
+        keepalive=keepalive,
     )
     try:
         answer = client.chat_vision(data_url, question)

@@ -14,12 +14,16 @@ TESSERACT_CANDIDATES = [
     r"C:\Program Files\Tesseract-OCR\tesseract.exe",
     r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
     os.path.expandvars(r"%LOCALAPPDATA%\Programs\Tesseract-OCR\tesseract.exe"),
+    # Linux (Nobara/Fedora, CachyOS/Arch)
+    "/usr/bin/tesseract",
+    "/usr/local/bin/tesseract",
 ]
 
 NOT_INSTALLED_MSG = (
-    "Tesseract OCR ist nicht installiert. "
-    "Lade es von https://github.com/UB-Mannheim/tesseract/wiki herunter "
-    "oder siehe README, Abschnitt 'OCR installieren'."
+    "Tesseract OCR ist nicht installiert. Windows: Installer von "
+    "https://github.com/UB-Mannheim/tesseract/wiki (deutsche Sprachdaten "
+    "mitwaehlen). Nobara/Fedora: sudo dnf install tesseract tesseract-langpack-deu. "
+    "CachyOS/Arch: sudo pacman -S tesseract tesseract-data-deu."
 )
 
 

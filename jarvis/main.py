@@ -121,18 +121,69 @@ def _preload_native_modules() -> None:
             log.debug("Vorladen von %s nicht moeglich: %s", name, exc)
 
 
+def _ui_font_family() -> str:
+    """Schrift der Oberflaeche je Plattform (Windows: Segoe UI, Linux: Noto/Cantarell)."""
+    from jarvis.utils import platform_compat
+
+    if platform_compat.IS_WINDOWS:
+        return "Segoe UI Variable Text"
+    if platform_compat.IS_MAC:
+        return "SF Pro Text"
+    try:
+        from PySide6.QtGui import QFontDatabase
+
+        families = set(QFontDatabase.families())
+    except Exception:
+        families = set()
+    for name in ("Noto Sans", "Cantarell", "Inter", "DejaVu Sans",
+                 "Liberation Sans", "Ubuntu"):
+        if name in families:
+            return name
+    return "Sans Serif"
+
+
+def _set_headless_qt_platform() -> bool:
+    """Waehlt offscreen fuer die eigene Qt-Instanz, ohne Kinder zu vergiften.
+
+    Rueckgabe: True, wenn wir ``QT_QPA_PLATFORM`` selbst gesetzt haben. Der
+    Aufrufer entfernt den Wert nach dem Aufbau der Oberflaeche wieder, damit
+    spaeter gestartete GUI-Programme (xdg-open -> Kate, Dolphin, ...) auf dem
+    echten Display erscheinen und nicht als unsichtbare Offscreen-Fenster
+    enden. Die Guards in ``MainWindow`` sehen den Wert waehrend des Aufbaus.
+    """
+    if (os.environ.get("QT_QPA_PLATFORM") or "").strip():
+        return False
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    return True
+
+
+def _clear_headless_qt_platform(was_set: bool) -> None:
+    """Entfernt den selbst gesetzten Offscreen-Marker wieder aus der Umgebung."""
+    if was_set:
+        os.environ.pop("QT_QPA_PLATFORM", None)
+
+
 def main() -> int:
     global _HEADLESS
+    # CLI-Clip (z. B. KDE-Tastaturkuerzel): loest den vorhandenen Recorder aus,
+    # ohne die App/Instanzsperre zu starten.
+    if "--clip" in sys.argv[1:]:
+        from jarvis.tools.clip_tool import cli_main
+
+        return cli_main(sys.argv[1:])
     # Die Tauri-Huelle startet nur den Kern; das sichtbare Fenster ist die
     # WebView. Offscreen verhindert ein zweites Qt-Fenster und blendet die
     # transparenten Desktop-Overlays aus (dafuer gibt es bereits Guards).
+    # Der Marker wird nach dem Aufbau der Oberflaeche wieder entfernt, damit
+    # er nicht an geoeffnete Dateien/Apps (xdg-open) vererbt wird.
     _preload_native_modules()
     _HEADLESS = (
         any(arg == "--headless" for arg in sys.argv[1:])
         or os.environ.get("JARVIS_HEADLESS") == "1"
     )
+    _headless_qt_was_set = False
     if _HEADLESS:
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        _headless_qt_was_set = _set_headless_qt_platform()
     # Optionaler Startschalter fuer den Satelliten-Server (Laptop-Client).
     if any(arg in ("--satellite", "-s") for arg in sys.argv[1:]):
         os.environ["JARVIS_SATELLITE"] = "1"
@@ -143,8 +194,9 @@ def main() -> int:
     # das Stylesheet uebernimmt danach die gesamte Optik.
     app.setStyle("Fusion")
     # Segoe UI Variable, falls vorhanden (Windows 11), sonst Segoe UI.
+    # Linux: Noto Sans/Cantarell/DejaVu (siehe _ui_font_family).
     # 10pt entspricht dem Layout-Raster aus jarvis.gui.theme.
-    app.setFont(QFont("Segoe UI Variable Text", 10))
+    app.setFont(QFont(_ui_font_family(), 10))
     app.setStyleSheet(DARK_STYLESHEET)
 
     _instance_lock, _instance_ok = _acquire_instance_lock(app, notify=not _HEADLESS)
@@ -153,11 +205,27 @@ def main() -> int:
 
     from jarvis.gui.main_window import MainWindow
 
-    window = MainWindow()
+    try:
+        window = MainWindow()
+    finally:
+        # Die eigene Qt-Plattform steht fest; der Offscreen-Marker darf nicht
+        # an Kindprozesse (Dateien/Apps oeffnen) weitergegeben werden.
+        _clear_headless_qt_platform(_headless_qt_was_set)
     if not _HEADLESS:
         window.show()
     else:
         log.info("Jarvis gestartet (headless, Web-Bridge)")
+    # Zeiger im Hintergrund aufwaermen (ydotoold + KWin-Skript), damit die
+    # erste Fernsteuerungs-Bewegung nicht auf die Geraeteinitialisierung wartet.
+    try:
+        import threading
+
+        from jarvis.tools import input_control
+
+        threading.Thread(target=input_control.warmup_pointer, daemon=True,
+                         name="jarvis-pointer-warmup").start()
+    except Exception:
+        pass
     return app.exec()
 
 

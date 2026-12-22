@@ -1,13 +1,18 @@
-"""Lokale Sprachausgabe (TTS) mit Windows SAPI5 ueber pyttsx3.
+"""Lokale Sprachausgabe (TTS): Piper/Kokoro/Edge mit pyttsx3 als Rueckfall.
 
+Unter Windows ist pyttsx3 SAPI5, unter Linux ESpeak/spd-say ueber pyttsx3.
 Synthese + Wiedergabe laufen in einem eigenen Worker-Thread, damit die GUI
-nie blockiert. Stoppen ist jederzeit moeglich (winsound.SND_PURGE).
+nie blockiert. Stoppen ist jederzeit moeglich (Windows: winsound.SND_PURGE,
+Linux: Player-Prozess beenden - beides ueber ``jarvis.utils.platform_compat``).
 """
 from __future__ import annotations
 
 import os
 import queue
 import re
+import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -44,7 +49,7 @@ class TTSEngine(QObject):
         self._warmth = max(0, min(int(warmth), 100))
         self._piper = piper
         self._engine_name = engine or "piper"
-        self._edge_voice = edge_voice or "de-DE-ConradNeural"
+        self._edge_voice = edge_voice or "de-DE-FlorianMultilingualNeural"
         self._kokoro = kokoro
         self._kokoro_voice = kokoro_voice or "martin"
         self._queue: "queue.Queue[Optional[str]]" = queue.Queue()
@@ -63,7 +68,7 @@ class TTSEngine(QObject):
         self._engine_name = name or "piper"
 
     def set_edge_voice(self, edge_voice: str) -> None:
-        self._edge_voice = edge_voice or "de-DE-ConradNeural"
+        self._edge_voice = edge_voice or "de-DE-FlorianMultilingualNeural"
 
     def set_kokoro(self, kokoro) -> None:
         self._kokoro = kokoro
@@ -114,7 +119,13 @@ class TTSEngine(QObject):
                 self._pyttsx3_available = True
             except ImportError:
                 self._pyttsx3_available = False
-        return self._pyttsx3_available
+        if self._pyttsx3_available:
+            return True
+        # Linux: espeak-ng/espeak laeuft als eigener Prozess und braucht
+        # kein pyttsx3 - die System-Stimme bleibt so auch ohne Paket nutzbar.
+        if not sys.platform.startswith("win"):
+            return bool(shutil.which("espeak-ng") or shutil.which("espeak"))
+        return False
 
     def set_config(self, volume: float, rate: int, voice_id: str = "") -> None:
         self._volume = max(0.0, min(float(volume), 1.0))
@@ -153,6 +164,11 @@ class TTSEngine(QObject):
         if self._engine_name == "kokoro" and self._kokoro is not None:
             self._queue.put(text)
             return True
+        if self._engine_name == "edge":
+            # Edge braucht kein lokales Paket; schlaegt es fehl, greifen
+            # Piper bzw. die System-Stimme aus _synthesize_and_play().
+            self._queue.put(text)
+            return True
         if not self.available:
             self.error_occurred.emit(
                 "Sprachausgabe nicht verfuegbar: bitte 'pip install pyttsx3' ausfuehren."
@@ -171,8 +187,9 @@ class TTSEngine(QObject):
                 drained = False
         self._stop_requested.set()
         try:
-            import winsound
-            winsound.PlaySound(None, winsound.SND_PURGE)
+            from jarvis.utils import platform_compat
+
+            platform_compat.stop_audio()
         except Exception:
             pass
 
@@ -185,10 +202,15 @@ class TTSEngine(QObject):
         while True:
             text = self._queue.get()
             if text is None:
+                if self._speaking.is_set():
+                    self._speaking.clear()
+                    self.speaking_changed.emit(False)
                 break
             self._stop_requested.clear()
+            was_speaking = self._speaking.is_set()
             self._speaking.set()
-            self.speaking_changed.emit(True)
+            if not was_speaking:
+                self.speaking_changed.emit(True)
             result: dict = {}
 
             def _job() -> None:
@@ -201,8 +223,19 @@ class TTSEngine(QObject):
             job = threading.Thread(target=_job, daemon=True, name="JarvisTTSSynth")
             job.start()
             job.join(timeout=TTS_TIMEOUT)
-            self._speaking.clear()
-            self.speaking_changed.emit(False)
+            # Schon weitere Saetze eingereiht (Streaming)? Dann bleibt
+            # "spricht" aktiv, statt zwischen Saetzen kurz auf "Bereit"
+            # zu fallen und den Antwort-Abschluss zu verwirren.
+            more_queued = False
+            if not job.is_alive():
+                try:
+                    more_queued = not self._queue.empty()
+                except Exception:
+                    more_queued = False
+            if job.is_alive() or not more_queued:
+                if self._speaking.is_set():
+                    self._speaking.clear()
+                    self.speaking_changed.emit(False)
             if job.is_alive():
                 log.warning(
                     "TTS-Synthese hat das Zeitlimit (%ss) ueberschritten - abgebrochen",
@@ -234,7 +267,7 @@ class TTSEngine(QObject):
                 )
 
     def _synthesize_and_play(self, text: str) -> None:
-        import winsound
+        from jarvis.utils import platform_compat
 
         tmp_path = os.path.join(tempfile.gettempdir(), f"jarvis_tts_{time.time_ns()}.wav")
 
@@ -278,14 +311,14 @@ class TTSEngine(QObject):
             # synchron zur tatsaechlichen Ausgabe leuchten.
             levels = _wav_levels(tmp_path)
             # Async starten, damit ein Abbruch (stop()) die Wiedergabe
-            # jederzeit per SND_PURGE unterbrechen kann.
-            winsound.PlaySound(
-                tmp_path,
-                winsound.SND_FILENAME | winsound.SND_NODEFAULT | winsound.SND_ASYNC,
-            )
+            # jederzeit unterbrechen kann (Windows: SND_PURGE, Linux: kill).
+            platform_compat.play_audio_file_async(tmp_path)
             duration = _wav_duration(tmp_path)
             wait_for = (duration if duration is not None else 30.0) + 0.5
-            wait_for = min(max(wait_for, 0.5), 60.0)
+            # 180 s statt 60 s: lange Antworten (bis 2000 Zeichen) wurden
+            # sonst mitten im Satz abgeschnitten, weil stop_audio() nach
+            # 60 s lief.
+            wait_for = min(max(wait_for, 0.5), 180.0)
             started = time.monotonic()
             while not self._stop_requested.is_set():
                 played = time.monotonic() - started
@@ -297,7 +330,7 @@ class TTSEngine(QObject):
                 time.sleep(0.05)
             # Sicherstellen, dass nichts mehr spielt.
             try:
-                winsound.PlaySound(None, winsound.SND_PURGE)
+                platform_compat.stop_audio()
             except Exception:
                 pass
             self.level_updated.emit(0.0)
@@ -360,8 +393,42 @@ class TTSEngine(QObject):
             on_progress=lambda msg: self.info_message.emit(msg),
         )
 
+    def _synthesize_espeak(self, text: str, tmp_path: str) -> bool:
+        """System-Stimme unter Linux ueber das espeak-ng-Kommando.
+
+        Bewusst ein eigener Prozess statt pyttsx3/ctypes: pyttsx3 laedt
+        ``libespeak-ng`` IN den Jarvis-Prozess. Im PyInstaller-Build endet
+        das in einem ``abort()`` aus ``_IO_file_close_it`` (Core-Dump) und
+        reisst die komplette App mit - Status "offline", Web-Bridge und
+        Wake-Word sterben mit. Als Unterprozess kann das nicht passieren.
+        """
+        exe = shutil.which("espeak-ng") or shutil.which("espeak")
+        if not exe:
+            return False
+        rate = max(80, min(int(self._rate), 320))
+        volume = max(0, min(int(round(self._volume * 100)), 200))
+        try:
+            subprocess.run(
+                [exe, "-v", "de", "-s", str(rate), "-a", str(volume),
+                 "-w", tmp_path, text],
+                check=True, timeout=60, capture_output=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("System-Stimme (espeak-ng) fehlgeschlagen: %s", exc)
+            return False
+        return os.path.isfile(tmp_path) and os.path.getsize(tmp_path) > 100
+
     def _synthesize_sapi(self, text: str, tmp_path: str) -> None:
-        import pyttsx3
+        if not sys.platform.startswith("win") and self._synthesize_espeak(
+                text, tmp_path):
+            return
+        try:
+            import pyttsx3
+        except ImportError as exc:
+            raise RuntimeError(
+                "Keine Sprachausgabe verfuegbar - weder Piper/Edge noch "
+                "espeak-ng oder pyttsx3."
+            ) from exc
 
         with self._sapi_lock:
             if self._sapi_engine is None:

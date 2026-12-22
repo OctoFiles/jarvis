@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 
 from jarvis.ai.local_server import find_models, get_local_server
 from jarvis.ai.lm_studio_client import LMStudioClient
-from jarvis.config.settings import Settings
+from jarvis.config.settings import Settings, normalize_api_base
 from jarvis.gui import icons
 from jarvis.gui.theme import (
     C_ERR,
@@ -42,12 +42,12 @@ from jarvis.gui.theme import (
     GAP_MD,
     GAP_SM,
 )
-from jarvis.tts.piper_tts import PIPER_VOICES
+from jarvis.tts.piper_voice import PIPER_VOICES
 from jarvis.tts.edge_tts import EDGE_VOICES
 from jarvis.tts.kokoro_tts import KOKORO_VOICES
 from jarvis.utils.logger import log
 
-WHISPER_MODELS = ["tiny", "base", "small", "medium", "large-v3"]
+WHISPER_MODELS = ["tiny", "base", "small", "medium", "large-v3-turbo", "large-v3"]
 WHISPER_DEVICES = ["cpu", "auto", "cuda"]
 WHISPER_COMPUTE = ["int8", "float32", "int8_float16", "float16", "int8_float32"]
 LANGUAGES = [("de", "Deutsch"), ("en", "English"), ("auto", "Automatisch")]
@@ -713,6 +713,16 @@ class SettingsDialog(QDialog):
         ack_widget = _wrap(ack_row)
 
         self.confirm_check = QCheckBox("Bestaetigung bei riskanten Aktionen")
+        self.permission_combo = QComboBox()
+        self.permission_combo.addItems([
+            "1 - nur lesen",
+            "2 - aendern",
+            "3 - alles (volle Rechte)",
+        ])
+        self.permission_combo.setToolTip(
+            "Gilt fuer alle Quellen (PC, Anruf, Handy/Web, Telegram, Satellit). "
+            "Eine Bestaetigung hebt diese Stufe nicht auf."
+        )
         self.autostart_check = QCheckBox("Jarvis automatisch mit Windows starten")
         self.autolisten_check = QCheckBox("Sprachsteuerung beim Start aktivieren")
         self.downloads_check = QCheckBox(
@@ -813,6 +823,7 @@ class SettingsDialog(QDialog):
         form.addRow("Antwort-Sound (Wake Word):", ack_widget)
         form.addRow("OCR-Sprache:", ocr_wrap)
         form.addRow(self.confirm_check)
+        form.addRow("Jarvis-Rechte (alle Quellen):", self.permission_combo)
         form.addRow("Bestaetigungs-Timeout:", self.confirm_timeout_spin)
         form.addRow(self.idle_anim_check)
         form.addRow(self.hud_check)
@@ -882,7 +893,12 @@ class SettingsDialog(QDialog):
         mode = str(getattr(s, "llm_mode", "api") or "api").strip().lower()
         index = self.mode_combo.findData("local" if mode == "local" else "api")
         self.mode_combo.setCurrentIndex(max(0, index))
-        self.local_idle_spin.setValue(int(getattr(s, "local_idle_minutes", 10)))
+        idle_default = int(getattr(Settings, "local_idle_minutes", 10))
+        try:
+            idle_minutes = int(getattr(s, "local_idle_minutes", idle_default))
+        except (TypeError, ValueError):
+            idle_minutes = idle_default
+        self.local_idle_spin.setValue(max(0, min(240, idle_minutes)))
         self._populate_local_models()
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         self._on_mode_changed()
@@ -927,6 +943,11 @@ class SettingsDialog(QDialog):
         self.wake_check.setChecked(bool(s.wake_word_enabled))
         self.ack_path_edit.setText(str(s.ack_sound_path or ""))
         self.confirm_check.setChecked(bool(s.require_confirmation))
+        try:
+            _perm_tier = int(getattr(s, "permission_max_tier", 3))
+        except (TypeError, ValueError):
+            _perm_tier = 3
+        self.permission_combo.setCurrentIndex(max(0, min(2, _perm_tier - 1)))
         self.autostart_check.setChecked(bool(s.autostart))
         self.autolisten_check.setChecked(bool(s.auto_listen_on_start))
         self.downloads_check.setChecked(bool(s.allow_downloads))
@@ -1074,7 +1095,7 @@ class SettingsDialog(QDialog):
         s.server_host = self.host_edit.text().strip() or "localhost"
         s.server_port = self.port_spin.value()
         s.model_name = self.model_combo.currentText().strip()
-        s.api_base_url = self.api_url_edit.text().strip()
+        s.api_base_url = normalize_api_base(self.api_url_edit.text().strip())
         s.api_key = self.api_key_edit.text().strip()
         s.vision_model = self.vision_edit.text().strip()
         s.temperature = round(self.temp_spin.value(), 2)
@@ -1114,6 +1135,7 @@ class SettingsDialog(QDialog):
         s.wake_word_enabled = self.wake_check.isChecked()
         s.ack_sound_path = self.ack_path_edit.text().strip()
         s.require_confirmation = self.confirm_check.isChecked()
+        s.permission_max_tier = self.permission_combo.currentIndex() + 1
         s.autostart = self.autostart_check.isChecked()
         s.auto_listen_on_start = self.autolisten_check.isChecked()
         s.allow_downloads = self.downloads_check.isChecked()
@@ -1145,6 +1167,8 @@ class SettingsDialog(QDialog):
         s.satellite_token = self.satellite_token_edit.text().strip()
         s.satellite_tts = self.satellite_tts_check.isChecked()
         s.satellite_suppress_local_tts = self.satellite_suppress_check.isChecked()
+        if hasattr(s, "normalize"):
+            s.normalize()
         self.accept()
 
     @property

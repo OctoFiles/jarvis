@@ -288,7 +288,7 @@ class SatelliteServer:
     def _submit(self, text: str) -> None:
         try:
             self._reset_tts_turn()
-            self.agent.submit(text, source="satellite")
+            self.agent.submit(text, source="satellite", origin="satellite-stt")
         except Exception:
             log.exception("Satelliten-Anfrage konnte nicht uebergeben werden")
 

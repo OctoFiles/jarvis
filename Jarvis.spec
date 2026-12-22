@@ -35,6 +35,15 @@ _web_synth = os.path.join('jarvis', 'tts', '_web_synth.py')
 if os.path.isfile(_web_synth):
     datas.append((_web_synth, os.path.join('jarvis', 'tts')))
 
+# Mitwandernde Zugangs-Sicherung (Google-Login, LLM-API-Key) mit einpacken,
+# damit ein Umzug auf einen anderen PC ohne neue Anmeldung funktioniert. Die
+# Dateien sind gitignoriert (enthalten Tokens) und fehlen in einem frischen
+# Clone einfach.
+for _backup_name in ('secrets_backup.json', 'config_backup.json'):
+    _backup_src = os.path.join('jarvis', _backup_name)
+    if os.path.isfile(_backup_src):
+        datas.append((_backup_src, 'jarvis'))
+
 _web_static = os.path.join('jarvis', 'bridge', 'static')
 if os.path.isdir(_web_static):
     for _f in os.listdir(_web_static):

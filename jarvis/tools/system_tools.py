@@ -1,14 +1,23 @@
-"""Systemsteuerung: Medien-Tasten und Fenster-Modi (Vollbild etc.).
+"""Systemsteuerung: Medien-Tasten, Fenster, Energie und Design.
 
-Nutzt pyautogui fuer Multimedia-/Hotkeys - funktioniert systemweit mit dem
-aktiven Fenster bzw. dem aktiven Mediaplayer (Spotify, YouTube, VLC, ...).
+Windows: pyautogui-Hotkeys und win32gui.
+Linux (Nobara/CachyOS, Wayland *oder* X11): MPRIS fuer Medien, KWin-Skripte
+bzw. xdotool/wmctrl fuer Fenster, ``systemctl``/``loginctl`` fuer Energie
+und ``plasma-apply-*``/``gsettings`` fuer Design - gebuendelt in
+``jarvis.utils.platform_compat``.
 """
 from __future__ import annotations
 
+import re
 from typing import Callable, Optional, Tuple
+
+from jarvis.utils import platform_compat
 
 MEDIA_KEYS = {
     "play_pause": "playpause",
+    "play": "play",
+    "pause": "pause",
+    "stop": "stop",
     "next": "nexttrack",
     "previous": "prevtrack",
     "volume_up": "volumeup",
@@ -21,6 +30,9 @@ SEEK_ACTIONS = ("forward", "back")
 SEEK_STEP_SECONDS = 5
 MEDIA_LABELS = {
     "play_pause": "Wiedergabe gestartet/pausiert",
+    "play": "Wiedergabe gestartet",
+    "pause": "Wiedergabe pausiert",
+    "stop": "Wiedergabe gestoppt",
     "next": "Naechster Titel",
     "previous": "Vorheriger Titel",
     "forward": "Vorgespult",
@@ -48,6 +60,23 @@ WINDOW_LABELS = {
 }
 
 
+def _change_volume(delta: int) -> Tuple[bool, str]:
+    """Aendert die Systemlautstaerke relativ (Linux: pactl)."""
+    ok, message = platform_compat.get_system_volume()
+    match = re.search(r"(\d{1,3})\s*%", str(message or ""))
+    if not ok or match is None:
+        return False, f"Lautstaerke nicht lesbar: {message}"
+    level = max(0, min(100, int(match.group(1)) + int(delta)))
+    return platform_compat.set_system_volume(level)
+
+
+def _toggle_mute() -> Tuple[bool, str]:
+    """Schaltet den System-Ton stumm bzw. wieder an (Linux: pactl)."""
+    _ok, message = platform_compat.get_system_volume()
+    currently_muted = "stumm" in str(message or "").lower()
+    return platform_compat.mute_system(not currently_muted)
+
+
 def _press(keys: Tuple[str, ...]) -> None:
     import pyautogui
 
@@ -63,6 +92,33 @@ def _press(keys: Tuple[str, ...]) -> None:
 
 def media_control(action: str, amount: int = 10) -> Tuple[bool, str]:
     action = str(action or "").strip().lower()
+    if platform_compat.IS_LINUX:
+        # Linux: echte Mediensteuerung ueber MPRIS und echte Systemlautstaerke
+        # ueber pactl - keine simulierten Tastendruecke.
+        try:
+            amount = max(5, min(120, int(amount)))
+        except (TypeError, ValueError):
+            amount = 10
+        step = max(2, amount // 2)
+        if action in SEEK_ACTIONS:
+            return platform_compat.media_seek(
+                amount if action == "forward" else -amount)
+        if action == "volume_up":
+            return _change_volume(step)
+        if action == "volume_down":
+            return _change_volume(-step)
+        if action == "mute":
+            return _toggle_mute()
+        if action in MEDIA_KEYS:
+            ok, message = platform_compat.media_action(action)
+            if ok:
+                return True, MEDIA_LABELS[action] + "."
+            return False, message
+        return False, (
+            f"Unbekannte Medien-Aktion '{action}'. "
+            "Erlaubt: play_pause, play, pause, stop, next, previous, forward, back, "
+            "volume_up, volume_down, mute."
+        )
     if action in SEEK_ACTIONS:
         # Vorspulen/Zurueckspulen: Spieler (Spotify) in den Vordergrund,
         # dann Shift+Pfeil (Spotify springt ~5s pro Tastendruck).
@@ -97,7 +153,7 @@ def media_control(action: str, amount: int = 10) -> Tuple[bool, str]:
     if action not in MEDIA_KEYS:
         return False, (
             f"Unbekannte Medien-Aktion '{action}'. "
-            "Erlaubt: play_pause, next, previous, forward, back, "
+            "Erlaubt: play_pause, play, pause, stop, next, previous, forward, back, "
             "volume_up, volume_down, mute."
         )
     try:
@@ -109,10 +165,12 @@ def media_control(action: str, amount: int = 10) -> Tuple[bool, str]:
 
 def window_control(action: str) -> Tuple[bool, str]:
     action = str(action or "").strip().lower()
+    if platform_compat.IS_LINUX:
+        return platform_compat.window_control(action)
     if action not in WINDOW_HOTKEYS:
         return False, (
             f"Unbekannte Fenster-Aktion '{action}'. "
-            "Erlaubt: fullscreen, maximize, minimize, switch_window, close, show_desktop."
+            "Erlaubt: fullscreen, maximize, minimize, restore, switch_window, close, show_desktop."
         )
     try:
         _press(WINDOW_HOTKEYS[action])
@@ -129,6 +187,9 @@ def close_all_apps() -> Tuple[bool, str]:
     Jarvis selbst bleiben unberuehrt.
     """
     import os
+
+    if platform_compat.IS_LINUX:
+        return platform_compat.close_all_windows()
 
     import win32con
     import win32gui
@@ -185,13 +246,25 @@ def move_windows_to_monitor(von: int, nach: int) -> Tuple[bool, str]:
 
     Nummerierung wie ueblich: 1 = Hauptbildschirm (prim\u00e4r), 2 = zweiter ...
     """
-    import win32gui
-
     try:
         von_i = int(von)
         nach_i = int(nach)
     except Exception:
         return False, "Bitte Bildschirm-Nummern als Zahl angeben (1, 2, ...)."
+
+    if platform_compat.IS_LINUX:
+        monitors = platform_compat.list_monitors()
+        if len(monitors) < 2:
+            return False, "Es ist nur ein Bildschirm angeschlossen - nichts zu verschieben."
+        if von_i == nach_i:
+            return False, "Quelle und Ziel sind derselbe Bildschirm."
+        if not 1 <= nach_i <= len(monitors):
+            return False, f"Bildschirm {nach_i} nicht gefunden ({len(monitors)} vorhanden)."
+        if not 1 <= von_i <= len(monitors):
+            return False, f"Bildschirm {von_i} nicht gefunden ({len(monitors)} vorhanden)."
+        return platform_compat.move_all_windows(von_i - 1, nach_i - 1)
+
+    import win32gui
 
     monitors = _list_monitors()
     if len(monitors) < 2:
@@ -261,6 +334,8 @@ def move_windows_to_monitor(von: int, nach: int) -> Tuple[bool, str]:
 # Fenster gezielt ansprechen: in den Vordergrund / auf einen Monitor ziehen
 # ---------------------------------------------------------------------
 def _list_monitors():
+    if platform_compat.IS_LINUX:
+        return platform_compat.list_monitors()
     import win32api
 
     monitors = []
@@ -277,25 +352,84 @@ def _list_monitors():
     return monitors
 
 
+_MONITOR_WORDS = {
+    "eins": 1, "ein": 1, "erste": 1, "erster": 1, "ersten": 1, "erstem": 1,
+    "first": 1, "primary": 1, "haupt": 1, "main": 1,
+    "zwei": 2, "zweit": 2, "zweite": 2, "zweiter": 2, "zweiten": 2,
+    "zweitem": 2, "second": 2, "secondary": 2, "sekundaer": 2, "sekundär": 2,
+    "drei": 3, "dritt": 3, "dritte": 3, "dritter": 3, "dritten": 3,
+    "drittem": 3, "third": 3,
+    "vier": 4, "vierte": 4, "vierter": 4, "vierten": 4, "viertem": 4,
+    "fourth": 4,
+}
+
+
+def _monitor_number(monitor) -> Optional[int]:
+    """Wandelt '2', 'secondary', 'Bildschirm 2', 'zweiter Bildschirm' in 1-basiert um."""
+    if monitor is None or isinstance(monitor, bool):
+        return None
+    if isinstance(monitor, int):
+        return monitor if monitor >= 1 else None
+    text = str(monitor).strip().lower()
+    if not text:
+        return None
+    text = text.replace(".", " ")
+    text = re.sub(r"\b(bildschirm|monitor|screen|display|schirm)(\d+)\b",
+                  r"\1 \2", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    if text.isdigit():
+        number = int(text)
+        return number if number >= 1 else None
+    compact = re.sub(
+        r"\b(?:bildschirm|monitor|screen|display|schirm|nummer|nr|der|die|das|"
+        r"dem|den|auf|am|im|bitte)\b",
+        " ", text,
+    )
+    compact = re.sub(r"\s+", " ", compact).strip()
+    if compact.isdigit():
+        number = int(compact)
+        return number if number >= 1 else None
+    match = re.match(r"^(\d+)(?:te|ter|ten|tem|tes)?$", compact)
+    if match:
+        number = int(match.group(1))
+        return number if number >= 1 else None
+    return _MONITOR_WORDS.get(compact)
+
+
+def _monitor_error(monitor) -> str:
+    return (
+        f"Monitor '{monitor}' nicht gefunden. Angabe als '1'/'primary' "
+        "oder '2'/'secondary' (meist 2 = zweiter Bildschirm)."
+    )
+
+
+def _platform_move_to_monitor(title: str, index: int) -> Tuple[bool, str]:
+    """Ruft den KWin-/Plattform-Mover mit 0-basiertem Index auf."""
+    mover = getattr(platform_compat, "move_window_to_monitor", None)
+    if not callable(mover):
+        mover = getattr(platform_compat, "move_window_to_screen", None)
+    if not callable(mover):
+        return False, "Fenster konnte nicht auf den Bildschirm verschoben werden."
+    return mover(title, int(index))
+
+
 def _monitor_by_ref(ref):
     monitors = _list_monitors()
     if not monitors:
         return None
     ordered = sorted(monitors, key=lambda m: (not m["is_primary"], m["left"]))
-    if isinstance(ref, int) or (isinstance(ref, str) and str(ref).strip().isdigit()):
-        idx = int(ref) - 1
-        if 0 <= idx < len(ordered):
-            return ordered[idx]
+    number = _monitor_number(ref)
+    if number is None:
         return None
-    r = str(ref).strip().lower()
-    if r in ("primary", "haupt", "main", "1", "erster", "bildschirm 1", "bildschirm1"):
-        return ordered[0]
-    if r in ("secondary", "zweit", "zwei", "2", "bildschirm 2", "bildschirm2"):
-        return ordered[1] if len(ordered) > 1 else None
+    idx = number - 1
+    if 0 <= idx < len(ordered):
+        return ordered[idx]
     return None
 
 
 def _find_window(title_fragment):
+    if platform_compat.IS_LINUX:
+        return []
     import win32gui
 
     frag = (title_fragment or "").lower().strip()
@@ -314,8 +448,86 @@ def _find_window(title_fragment):
     return matches
 
 
-def focus_window(title: str) -> Tuple[bool, str]:
-    """Holt ein Fenster (anhand eines Titelteils) in den Vordergrund."""
+def _title_or_active(title: str) -> str:
+    """Leerer Titel -> aktives Fenster (z.B. 'aus Vollbild raus')."""
+    value = str(title or "").strip()
+    if value:
+        return value
+    try:
+        return str(platform_compat.active_window_title() or "").strip()
+    except Exception:
+        return ""
+
+
+def focus_window(title: str, monitor=None, fullscreen=None) -> Tuple[bool, str]:
+    """Holt ein Fenster in den Vordergrund und optional auf einen Bildschirm."""
+    title = _title_or_active(title)
+    if not title:
+        return False, "Kein Fenstertitel angegeben und kein aktives Fenster gefunden."
+    # "Spotify" meint auf Linux Spotube (falls dessen Fenster existiert).
+    if (platform_compat.IS_LINUX and title.strip().lower() == "spotify"):
+        try:
+            if any("spotube" in str(w).lower()
+                   for w in platform_compat.list_windows()):
+                title = "Spotube"
+        except Exception:
+            pass
+    ok, msg = _focus_window_basic(title, monitor)
+    if ok and fullscreen is not None:
+        state = "fullscreen_on" if bool(fullscreen) else "fullscreen_off"
+        fs_ok, fs_msg = platform_compat.set_window_state(title, state)
+        if not fs_ok:
+            return False, f"{msg} Danach Vollbild fehlgeschlagen: {fs_msg}"
+        suffix = "Und im Vollbild." if bool(fullscreen) else "Vollbild beendet."
+        return True, f"{msg} {suffix}"
+    return ok, msg
+
+
+def _focus_window_basic(title: str, monitor=None) -> Tuple[bool, str]:
+    """Holt ein Fenster anhand eines Titelteils in den Vordergrund.
+
+    Optional wird das Fenster vorher auf den genannten Bildschirm verschoben
+    (z.B. ``monitor='2'``, ``'secondary'`` oder ``'Bildschirm 2'``).
+    """
+    title = str(title or "").strip()
+    if not title:
+        return False, "Kein Fenstertitel angegeben."
+    has_monitor = monitor is not None and str(monitor).strip() != ""
+
+    if platform_compat.IS_LINUX:
+        if not has_monitor:
+            return platform_compat.focus_window(title)
+        number = _monitor_number(monitor)
+        if number is None:
+            return False, _monitor_error(monitor)
+        monitors = platform_compat.list_monitors()
+        index = number - 1
+        if not 0 <= index < len(monitors):
+            return False, (
+                f"Monitor '{monitor}' nicht gefunden. "
+                f"{len(monitors)} Bildschirm(e) vorhanden."
+            )
+        moved, move_msg = _platform_move_to_monitor(title, index)
+        if not moved:
+            return False, move_msg
+        ok, focus_msg = platform_compat.focus_window(title)
+        if not ok:
+            return False, focus_msg
+        message = str(focus_msg or "").strip()
+        if "vordergrund" not in message.lower():
+            message = f"'{title}' wurde in den Vordergrund geholt."
+        return True, f"{message} (Bildschirm {number})"
+
+    if has_monitor:
+        number = _monitor_number(monitor)
+        if number is None:
+            return False, _monitor_error(monitor)
+        # Windows: vorhandene Verschiebe-Logik (inkl. Monitor-/Fensterprüfung)
+        # nutzen und danach gezielt fokussieren.
+        moved, move_msg = move_window_to_monitor(title, monitor)
+        if not moved:
+            return False, move_msg
+
     import win32con
     import win32gui
 
@@ -329,22 +541,46 @@ def focus_window(title: str) -> Tuple[bool, str]:
             win32gui.SetForegroundWindow(hwnd)
         finally:
             win32gui.BringWindowToTop(hwnd)
-        return True, f"'{wtitle}' wurde in den Vordergrund geholt."
+        suffix = f" (Bildschirm {number})" if has_monitor else ""
+        return True, f"'{wtitle}' wurde in den Vordergrund geholt{suffix}."
     except Exception as exc:  # noqa: BLE001
         return False, f"Fenster konnte nicht in den Vordergrund geholt werden: {exc}"
 
 
-def move_window_to_monitor(title: str, monitor) -> Tuple[bool, str]:
-    """Verschiebt ein Fenster auf einen bestimmten Bildschirm (1=primär, 2=sekundär)."""
+def move_window_to_monitor(title: str, monitor, fullscreen=None) -> Tuple[bool, str]:
+    """Verschiebt ein Fenster auf einen Bildschirm (1=Haupt, 2=zweiter)."""
+    title = _title_or_active(title)
+    if not title:
+        return False, "Kein Fenstertitel angegeben und kein aktives Fenster gefunden."
+    ok, msg = _move_window_to_monitor_basic(title, monitor)
+    if ok and fullscreen is not None:
+        state = "fullscreen_on" if bool(fullscreen) else "fullscreen_off"
+        fs_ok, fs_msg = platform_compat.set_window_state(title, state)
+        if not fs_ok:
+            return False, f"{msg} Danach Vollbild fehlgeschlagen: {fs_msg}"
+        suffix = "Und im Vollbild." if bool(fullscreen) else "Vollbild beendet."
+        return True, f"{msg} {suffix}"
+    return ok, msg
+
+
+def _move_window_to_monitor_basic(title: str, monitor) -> Tuple[bool, str]:
+    """Verschiebt ein Fenster auf einen bestimmten Bildschirm (1=primaer, 2=sekundaer)."""
+    if platform_compat.IS_LINUX:
+        number = _monitor_number(monitor)
+        if number is None:
+            return False, _monitor_error(monitor)
+        monitors = platform_compat.list_monitors()
+        index = number - 1
+        if not 0 <= index < len(monitors):
+            return False, (f"Monitor '{monitor}' nicht gefunden. "
+                           f"{len(monitors)} Bildschirm(e) vorhanden.")
+        return _platform_move_to_monitor(title, index)
     import win32con
     import win32gui
 
     mon = _monitor_by_ref(monitor)
     if mon is None:
-        return False, (
-            f"Monitor '{monitor}' nicht gefunden. "
-            "Angabe als '1'/'primary' oder '2'/'secondary' (meist 2 = zweiter Bildschirm)."
-        )
+        return False, _monitor_error(monitor)
     matches = _find_window(title)
     if not matches:
         return False, f"Kein sichtbares Fenster mit '{title}' gefunden."
@@ -388,38 +624,114 @@ def _set_window_state(title: str, state_const: int, label: str) -> Tuple[bool, s
         return False, f"Fenster konnte nicht {label}: {exc}"
 
 
-def maximize_window(title: str) -> Tuple[bool, str]:
-    """Maximiert ein bestimmtes Fenster (anhand eines Titelteils)."""
+def maximize_window(title: str = "") -> Tuple[bool, str]:
+    """Maximiert ein Fenster (Titelteil); leer = aktives Fenster."""
+    title = str(title or "").strip()
+    if not title:
+        return window_control("maximize")
+    if platform_compat.IS_LINUX:
+        return platform_compat.set_window_state(title, "maximized")
     import win32con
 
     return _set_window_state(title, win32con.SW_MAXIMIZE, "wurde maximiert")
 
 
-def minimize_window(title: str) -> Tuple[bool, str]:
-    """Minimiert ein bestimmtes Fenster (anhand eines Titelteils)."""
+def minimize_window(title: str = "") -> Tuple[bool, str]:
+    """Minimiert ein Fenster (Titelteil); leer = aktives Fenster."""
+    title = str(title or "").strip()
+    if not title:
+        return window_control("minimize")
+    if platform_compat.IS_LINUX:
+        return platform_compat.set_window_state(title, "minimized")
     import win32con
 
     return _set_window_state(title, win32con.SW_MINIMIZE, "wurde minimiert")
 
 
-def restore_window(title: str) -> Tuple[bool, str]:
-    """Stellt ein minimiertes/maximiertes Fenster wieder in Normalgroesse her."""
+def restore_window(title: str = "") -> Tuple[bool, str]:
+    """Stellt ein Fenster wieder her (Titelteil); leer = aktives Fenster."""
+    title = str(title or "").strip()
+    if not title:
+        return window_control("restore")
+    if platform_compat.IS_LINUX:
+        return platform_compat.set_window_state(title, "normal")
     import win32con
 
     return _set_window_state(title, win32con.SW_RESTORE, "wurde wiederhergestellt")
+
+
+def move_resize_window(title: str, x=None, y=None, width=None, height=None) -> Tuple[bool, str]:
+    """Verschiebt und/oder veraendert die Groesse eines Fensters (Titelteil)."""
+    if platform_compat.IS_LINUX:
+        return platform_compat.move_resize_window(
+            title, x=x, y=y, width=width, height=height)
+    return False, "Verschieben/Groesse aendern wird unter Windows nicht unterstuetzt."
+
+
+def run_command(command: str, timeout: int = 30) -> Tuple[bool, str]:
+    """Fuehrt einen Systembefehl (Shell) aus und liefert Ausgabe + Exit-Code.
+
+    Der Aufruf ist absichtlich durch das Bestaetigungs-System (Tier 3, risky)
+    geschuetzt; diese Funktion selbst fuehrt den Befehl ohne Rueckfrage aus.
+    """
+    import os
+    import subprocess
+
+    text = str(command or "").strip()
+    if not text:
+        return False, "Kein Befehl angegeben."
+    try:
+        secs = max(1, min(120, int(timeout)))
+    except (TypeError, ValueError):
+        secs = 30
+    try:
+        if platform_compat.IS_WINDOWS:
+            argv = ["cmd", "/c", text]
+        else:
+            argv = ["bash", "-lc", text]
+        result = subprocess.run(
+            argv,
+            cwd=os.path.expanduser("~"),
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=secs,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return False, f"Befehl hat nach {secs} s nicht geantwortet und wurde abgebrochen."
+    except FileNotFoundError as exc:
+        return False, f"Shell nicht gefunden: {exc}"
+    except Exception as exc:  # noqa: BLE001
+        return False, f"Befehl konnte nicht ausgefuehrt werden: {exc}"
+    out = (result.stdout or "").strip()
+    err = (result.stderr or "").strip()
+    parts = []
+    if out:
+        parts.append(out)
+    if err:
+        parts.append("[stderr]\n" + err)
+    body = "\n".join(parts).strip() or "(keine Ausgabe)"
+    if len(body) > 4000:
+        body = body[:4000].rstrip() + "\n[... Ausgabe gekuerzt ...]"
+    ok = result.returncode == 0
+    label = "Befehl ausgefuehrt" if ok else "Befehl fehlgeschlagen"
+    return ok, f"{label} (Exit-Code {result.returncode}):\n{body}"
 
 
 def media_seek(seconds: float = 5) -> Tuple[bool, str]:
     """Spult Medien vor/zurueck (ca. 5 s pro Schritt). Positiv = vor,
     negativ = zurueck. Funktioniert mit YouTube und vielen Videoprodukten."""
     try:
-        import pyautogui
-    except Exception as exc:  # noqa: BLE001
-        return False, f"Medien-Steuerung nicht verfuegbar: {exc}"
-    try:
         secs = float(seconds)
     except (TypeError, ValueError):
         return False, "Sekunden muss eine Zahl sein (positiv = vor, negativ = zurueck)."
+    if platform_compat.IS_LINUX:
+        return platform_compat.media_seek(secs)
+    try:
+        import pyautogui
+    except Exception as exc:  # noqa: BLE001
+        return False, f"Medien-Steuerung nicht verfuegbar: {exc}"
     if secs == 0:
         return False, "Bitte eine Sekundenzahl angeben (positiv = vor, negativ = zurueck)."
     steps = max(1, min(60, int(round(abs(secs) / 5))))
@@ -482,7 +794,8 @@ def system_info() -> Tuple[bool, str]:
         try:
             user = os.getlogin()
         except OSError:
-            user = os.environ.get("USERNAME", "unbekannt")
+            user = (os.environ.get("USERNAME") or os.environ.get("USER")
+                    or "unbekannt")
         parts.append(f"Rechner: {socket.gethostname()} | Benutzer: {user}")
 
         # ---- CPU -------------------------------------------------
@@ -579,6 +892,8 @@ def get_clock() -> Tuple[bool, str]:
 
 
 def lock_computer() -> Tuple[bool, str]:
+    if platform_compat.IS_LINUX:
+        return platform_compat.lock_screen()
     try:
         import ctypes
 
@@ -609,6 +924,10 @@ def power_action(action: str, delay_min: int = 0) -> Tuple[bool, str]:
             "shutdown, logoff."
         )
     label = mapping[a]
+
+    if platform_compat.IS_LINUX:
+        # systemctl/loginctl bzw. 'shutdown -h +N' fuer den Timer.
+        return platform_compat.power_action(a, delay_min)
 
     # Verzoegerung: explizit uebergeben, sonst Standard aus der Config.
     if delay_min is None:
@@ -721,6 +1040,8 @@ def set_theme(mode: str) -> Tuple[bool, str]:
     if m not in ("light", "hell", "dark", "dunkel"):
         return False, "Modus muss 'light'/'hell' oder 'dark'/'dunkel' sein."
     dark = m in ("dark", "dunkel")
+    if platform_compat.IS_LINUX:
+        return platform_compat.set_system_theme(dark)
     try:
         import subprocess
         import winreg
@@ -756,6 +1077,8 @@ def set_wallpaper(path: str) -> Tuple[bool, str]:
     p = os.path.abspath(os.path.expandvars(os.path.expanduser(raw)))
     if not os.path.isfile(p):
         return False, f"Datei nicht gefunden: {p}"
+    if platform_compat.IS_LINUX:
+        return platform_compat.set_wallpaper(p)
     try:
         import ctypes
 
@@ -771,6 +1094,8 @@ def set_microphone_mute(state: str) -> Tuple[bool, str]:
     if s not in ("on", "off", "an", "aus", "true", "false"):
         return False, "State: 'on'/'an' (stumm) oder 'off'/'aus' (Ton an)."
     mute = s in ("on", "an", "true")
+    if platform_compat.IS_LINUX:
+        return platform_compat.set_microphone_mute(mute)
     try:
         from pycaw.pycaw import AudioUtilities
 
@@ -783,7 +1108,12 @@ def set_microphone_mute(state: str) -> Tuple[bool, str]:
         return False, f"Mikrofon konnte nicht geschaltet werden: {exc}"
 
 
-def close_window(title: str) -> Tuple[bool, str]:
+def close_window(title: str = "") -> Tuple[bool, str]:
+    title = str(title or "").strip()
+    if not title:
+        return window_control("close")
+    if platform_compat.IS_LINUX:
+        return platform_compat.close_window(title)
     import win32con
     import win32gui
 
@@ -798,7 +1128,71 @@ def close_window(title: str) -> Tuple[bool, str]:
         return False, f"Fenster konnte nicht geschlossen werden: {exc}"
 
 
+def list_monitors() -> Tuple[bool, str]:
+    """Listet alle Bildschirme mit Nummer, Groesse, Position und Fenstern."""
+    if platform_compat.IS_LINUX:
+        monitors = platform_compat.list_monitors()
+    else:
+        try:
+            monitors = _list_monitors()
+        except Exception as exc:  # noqa: BLE001
+            return False, f"Bildschirme konnten nicht gelesen werden: {exc}"
+    if not monitors:
+        return False, "Keine Bildschirme gefunden."
+    ordered = sorted(
+        monitors,
+        key=lambda m: (not bool(m.get("is_primary")),
+                       int(m.get("left", 0)), int(m.get("top", 0))),
+    )
+    by_output: dict[str, list[str]] = {}
+    active_output = ""
+    if platform_compat.IS_LINUX:
+        probe = getattr(platform_compat, "_kwin_probe_windows", lambda: None)()
+        if probe:
+            for win in probe.get("windows") or []:
+                out = str(win.get("output") or "")
+                cap = str(win.get("caption") or "").strip()
+                if out and cap:
+                    by_output.setdefault(out, []).append(cap)
+                if win.get("active") and out:
+                    active_output = out
+    lines = [f"Bildschirme ({len(ordered)} gefunden; 1 = Hauptbildschirm):"]
+    for idx, mon in enumerate(ordered, 1):
+        width = int(mon.get("width", 0))
+        height = int(mon.get("height", 0))
+        left = int(mon.get("left", 0))
+        top = int(mon.get("top", 0))
+        name = str(mon.get("name") or f"Monitor {idx}")
+        tag = " - Hauptbildschirm" if mon.get("is_primary") else ""
+        lines.append(f"{idx}. {name}: {width}x{height} bei "
+                     f"({left},{top}){tag}")
+        windows = by_output.get(name) or []
+        if windows:
+            shown = "; ".join(w[:60] for w in windows[:6])
+            more = f" (+{len(windows) - 6} weitere)" if len(windows) > 6 else ""
+            lines.append(f"   Fenster: {shown}{more}")
+    active_title = platform_compat.active_window_title()
+    if active_title:
+        for idx, mon in enumerate(ordered, 1):
+            if active_output and str(mon.get("name") or "") == active_output:
+                lines.append(f"Aktives Fenster: '{active_title}' (Bildschirm {idx})")
+                break
+        else:
+            lines.append(f"Aktives Fenster: '{active_title}'")
+    return True, "\n".join(lines)
+
+
 def list_windows() -> Tuple[bool, str]:
+    if platform_compat.IS_LINUX:
+        titles = platform_compat.list_windows()
+        if not titles:
+            ok, hint = platform_compat.windows_available()
+            if not ok:
+                return False, hint
+            return True, "(keine Fenster gefunden)"
+        shown = titles[:40]
+        more = "" if len(titles) <= 40 else f"\n... und {len(titles) - 40} weitere"
+        return True, "Sichtbare Fenster:\n" + "\n".join(f"- {t}" for t in shown) + more
     import win32gui
 
     titles: list = []
@@ -818,6 +1212,9 @@ def list_windows() -> Tuple[bool, str]:
 
 
 def set_always_on_top(title: str, on: bool = True) -> Tuple[bool, str]:
+    if platform_compat.IS_LINUX:
+        return platform_compat.set_window_state(
+            title, "ontop" if on else "notontop")
     import win32con
     import win32gui
 
@@ -840,6 +1237,8 @@ def set_always_on_top(title: str, on: bool = True) -> Tuple[bool, str]:
 
 
 def empty_recycle_bin() -> Tuple[bool, str]:
+    if platform_compat.IS_LINUX:
+        return platform_compat.empty_trash()
     try:
         import ctypes
 
@@ -856,7 +1255,7 @@ def empty_recycle_bin() -> Tuple[bool, str]:
 
 def list_voices() -> Tuple[bool, str]:
     """Listet die verfuegbaren neuronalen Piper-Stimmen und wie man weitere laedt."""
-    from jarvis.tts.piper_tts import PIPER_VOICES
+    from jarvis.tts.piper_voice import PIPER_VOICES
 
     lines = [
         "Verfuegbare neuronale Piper-Stimmen (Deutsch, werden bei Bedarf aus dem "

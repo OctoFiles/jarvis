@@ -13,6 +13,7 @@ beendet. Erwartet als Argumente:
     argv[8] = Kokoro voice_name (optional)
     argv[9] = Tonhoehe in Halbtoenen (optional)
     argv[10] = Waerme 0..100 (optional)
+    argv[11] = Tempo in Woertern/Minute (optional, Standard 185)
 Exit-Code 0 = Erfolg, sonst Fehler.
 """
 import os
@@ -40,6 +41,11 @@ def main() -> int:
         warmth = int(float(sys.argv[10])) if len(sys.argv) > 10 else 0
     except (TypeError, ValueError):
         warmth = 0
+    try:
+        rate = int(float(sys.argv[11])) if len(sys.argv) > 11 else 185
+    except (TypeError, ValueError):
+        rate = 185
+    rate = max(120, min(260, rate))
 
     try:
         with open(txt_path, "r", encoding="utf-8") as fh:
@@ -50,7 +56,7 @@ def main() -> int:
 
     def try_piper() -> bool:
         try:
-            from jarvis.tts.piper_tts import PiperTTS
+            from jarvis.tts.piper_voice import PiperTTS
 
             piper = PiperTTS(model_dir, voice, allow_downloads=False)
             if piper.ensure_loaded():
@@ -79,13 +85,31 @@ def main() -> int:
         try:
             from jarvis.tts.edge_tts import EdgeTTS
 
-            if EdgeTTS(edge_voice).synthesize_to_wav(text, out_path):
+            if EdgeTTS(edge_voice).synthesize_to_wav(text, out_path, rate=rate):
                 return True
         except Exception as exc:
             sys.stderr.write("Edge TTS fehlgeschlagen: %s\n" % exc)
         return False
 
     def try_sapi() -> bool:
+        # Linux: erst die System-Stimme als eigener Prozess (wie in engine.py),
+        # danach pyttsx3 - so klappt der Fallback auch ohne pyttsx3.
+        if not sys.platform.startswith("win"):
+            import shutil
+            import subprocess
+
+            exe = shutil.which("espeak-ng") or shutil.which("espeak")
+            if exe:
+                try:
+                    subprocess.run(
+                        [exe, "-v", "de", "-s", "185", "-a", "90",
+                         "-w", out_path, text],
+                        check=True, timeout=60, capture_output=True,
+                    )
+                    if os.path.isfile(out_path) and os.path.getsize(out_path) > 100:
+                        return True
+                except Exception as exc:
+                    sys.stderr.write("espeak-ng fehlgeschlagen: %s\n" % exc)
         try:
             import pythoncom
 

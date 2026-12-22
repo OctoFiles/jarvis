@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Handy-Bildschirm</title>
+<link rel="stylesheet" href="/static/phone-popout.css">
+</head>
+<body>
+  <div id="popBar" role="toolbar" aria-label="Fenster-Bedienung">
+    <span id="popTitleWrap">
+      <svg id="popTitleIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="6" y="2.75" width="12" height="18.5" rx="2.6"/>
+        <path d="M10.5 18.5h3"/>
+      </svg>
+      <span id="popTitle">Handy-Bildschirm</span>
+    </span>
+    <button id="popClose" type="button" title="Anzeige beenden (Freigabe am Handy läuft weiter)">
+      <svg class="pop-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6.5 6.5 11 11"/><path d="m17.5 6.5-11 11"/></svg>
+      <span class="pop-btn-label">Beenden</span>
+    </button>
+    <button id="popTop" type="button" aria-pressed="false" title="Fenster immer im Vordergrund halten">
+      <svg class="pop-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16.5V5"/><path d="m7.5 9.5 4.5-4.5 4.5 4.5"/><path d="M5.5 19h13"/></svg>
+      <span class="pop-btn-label">Immer im Vordergrund: aus</span>
+    </button>
+    <button id="popDock" type="button" title="Anzeige zurück ins Hauptfenster holen">
+      <svg class="pop-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.4"/><path d="M12 9v6"/><path d="m9.2 12.4 2.8 2.8 2.8-2.8"/></svg>
+      <span class="pop-btn-label">Zurück ins Hauptfenster</span>
+    </button>
+    <button id="popFull" type="button" aria-pressed="false" title="Vollbild an/aus">Vollbild</button>
+  </div>
+  <div id="popStage">
+    <canvas id="popCanvas" class="hidden" aria-label="Handy-Bildschirm"></canvas>
+    <img id="popCam" class="hidden" alt="Handy-Kamera" decoding="async">
+    <div id="popMsg"><span class="pop-spinner" aria-hidden="true"></span><span id="popMsgText">Warte auf Bild &hellip;</span></div>
+  </div>
+  <script src="/static/screen-receiver.js"></script>
+  <script src="/static/phone-popout.js"></script>
+</body>
+</html>

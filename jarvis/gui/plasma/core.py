@@ -14,8 +14,8 @@ Damit die Animation flüssig bleibt und die CPU nicht frisst:
   automatisch - die Animation wird ruhiger statt ruckelig.
 
 Zustände und Tempo (laut Vorgabe):
-    idle       0,5 Hz, Helligkeit/Größe +-5 %
-    listening  1,2 Hz, etwas heller
+    idle       0,45 Hz, Helligkeit/Größe +-3,5 % (ganz sanft)
+    listening  Ruhe, bis Sprache kommt; Tempo und Größe folgen dem Sprachpegel
     thinking   schnelle Rotation, unruhige Ringe
     speaking   3 Hz, Helligkeit +-20 %, Aura folgt dem Audiopegel
 """
@@ -45,11 +45,14 @@ from jarvis.gui.plasma.palette import (
 
 # (Frequenz in Hz, Amplitude als Anteil des Radius)
 _STATE_TEMPO = {
-    "idle": (0.5, 0.05),
-    "listening": (1.2, 0.09),
+    "idle": (0.45, 0.035),
+    "listening": (0.45, 0.03),   # Ruhe; die Stimme hebt Tempo und Amplitude an
     "thinking": (1.6, 0.08),
     "speaking": (3.0, 0.20),
 }
+# Ab diesem Anteil des Mikrofonpegels gilt es als Sprache (Pegelemitter liefert
+# unterhalb der Sprachschwelle 0, dadurch bleibt der Kern bei Rauschen ruhig).
+_LEVEL_GAIN = 7.0
 
 
 class PlasmaCore(QWidget):
@@ -73,6 +76,9 @@ class PlasmaCore(QWidget):
 
         self._state = "idle"
         self._level = 0.0
+        # Geglaetteter Pegel: schnelle Reaktion auf Sprache, langsames
+        # Zurueckfallen, damit die Bewegung nicht springt.
+        self._level_disp = 0.0
         self._phase = 0.0
         self._rotation = 0.0
         self._last_tick = time.perf_counter()
@@ -271,6 +277,14 @@ class PlasmaCore(QWidget):
         dt = min(0.1, now - self._last_tick)
         self._last_tick = now
         freq, _amp = _STATE_TEMPO.get(self._state, _STATE_TEMPO["idle"])
+        active = self._state in ("listening", "speaking")
+        target = self._level if active else 0.0
+        rate = 0.45 if target > self._level_disp else 0.10
+        self._level_disp += (target - self._level_disp) * rate
+        if self._state == "listening":
+            # Ohne Sprache nur ganz sanftes Atmen; erst die Stimme macht die
+            # Bewegung lebhaft. Vorher pulsierte der Kern im Dauerbetrieb.
+            freq = 0.4 + 1.5 * min(1.0, self._level_disp * _LEVEL_GAIN)
         self._phase = (self._phase + dt * freq * 2.0 * math.pi) % (2.0 * math.pi)
         speed = 0.55 if self._state != "thinking" else 1.5
         self._rotation = (self._rotation + dt * speed * 26.0) % 360.0
@@ -319,14 +333,17 @@ class PlasmaCore(QWidget):
         # der Kern sichtbar auf die Stimme. RMS ist klein -> verstaerken.
         level = 0.0
         if self._state == "listening":
-            level = min(1.0, self._level * 7.0)
+            level = min(1.0, self._level_disp * _LEVEL_GAIN)
+            # Nur die Stimme hebt die Bewegung an - ohne Sprache bleibt der
+            # Kern bei der sanften Ruhe-Amplitude.
+            amp = 0.02 + 0.16 * level
         elif self._state == "speaking":
-            level = min(1.0, self._level * 4.0)
+            level = min(1.0, self._level_disp * 4.0)
         scale = 1.0 + amp * breath + wake + level * 0.18
 
-        glow_size = base * 3.1 * (1.0 + 0.10 * breath + wake * 1.4)
+        glow_size = base * 3.1 * (1.0 + amp * 1.1 * breath + wake * 1.4)
         core_size = base * 2.0 * scale
-        painter.setOpacity(0.55 + 0.18 * breath + level * 0.25 + wake)
+        painter.setOpacity(0.55 + amp * 2.0 * breath + level * 0.25 + wake)
         painter.drawPixmap(
             QRectF(center.x() - glow_size / 2, center.y() - glow_size / 2,
                    glow_size, glow_size),

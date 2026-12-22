@@ -96,6 +96,62 @@ def _my_email() -> str:
         return ""
 
 
+def _exchange(email: str, value: str):
+    """Cookie (oauth2_4/...) oder App-Passwort -> Master-Token (aas_et/...).
+
+    Rueckgabe: (master, fehler). Google nimmt fuer diesen Endpunkt seit 2025
+    keine App-Passwoerter mehr an - der Cookie ist der einzige Weg.
+    """
+    try:
+        import gpsoauth
+    except Exception as exc:
+        return "", "Keep-Client fehlt (%s)" % exc
+    device = _android_id()
+    try:
+        if str(value or "").startswith("oauth2"):
+            resp = gpsoauth.exchange_token(email, value, device)
+        else:
+            resp = gpsoauth.perform_master_login(email, value, device)
+    except Exception as exc:
+        return "", str(exc)
+    master = str(resp.get("Token") or "")
+    if not master:
+        return "", str(resp.get("Error") or "unbekannt")
+    return master, ""
+
+
+def _save_master(email: str, master: str) -> None:
+    secrets_store.set_value(_MASTER, master)
+    secrets_store.set_value(_EMAIL, email)
+    _CLIENT.update({"keep": None, "key": ""})
+
+
+def _refresh_from_cookie() -> bool:
+    """Frischen Cookie aus dem Tresor einloesen (nach Passwortwechsel).
+
+    Der Nutzer tippt den Cookie in das Feld der App, der Tresor haelt ihn als
+    GOOGLE_KEEP_OAUTH_TOKEN. Bei der naechsten Keep-Aktion wird er hier
+    sofort umgetauscht - der Wert ist nur einmal gueltig, deshalb passiert das
+    ohne zweiten Extra-Befehl.
+    """
+    cookie = str(secrets_store.get(_OAUTH) or "").strip()
+    if not cookie:
+        return False
+    email = str(secrets_store.get(_EMAIL) or "").strip() or _my_email()
+    if not email:
+        return False
+    master, _err = _exchange(email, cookie)
+    # Einmal-Cookie: nach dem Versuch ist er so oder so verbraucht.
+    try:
+        secrets_store.delete(_OAUTH)
+    except Exception:
+        pass
+    if not master:
+        return False
+    _save_master(email, master)
+    return True
+
+
 def _client():
     """Angemeldeter Keep-Client (wirft _NeedLogin ohne Token)."""
     import gkeepapi
@@ -111,6 +167,10 @@ def _client():
     try:
         keep.authenticate(email, master, device_id=_android_id())
     except gkeepapi.exception.LoginException as exc:
+        # Passwortwechsel o.ae.: der gespeicherte Master-Token ist tot. Liegt
+        # ein frischer Cookie im Tresor (Feld in der App), jetzt einloesen.
+        if _refresh_from_cookie():
+            return _client()
         raise _NeedLogin() from exc
     _CLIENT.update({"keep": keep, "key": key})
     return keep
@@ -173,24 +233,15 @@ def _login(email: str = "", passwort: str = "", oauth_token: str = ""):
             "accounts.google.com/EmbeddedSetup (F12 -> Application -> "
             "Cookies -> accounts.google.com). Der Wert ist nur einmal "
             "gueltig, also direkt nach dem Kopieren einfuegen.")
-    try:
-        if value.startswith("oauth2"):
-            resp = gpsoauth.exchange_token(mail, value, _android_id())
-        else:
-            # Alter Weg (App-Passwort) - bei den meisten Konten abgeschaltet.
-            resp = gpsoauth.perform_master_login(mail, value, _android_id())
-    except Exception as exc:
-        return False, ("Die Google-Anmeldung ist fehlgeschlagen: %s" % exc)
-    master = str(resp.get("Token") or "")
+    master, err = _exchange(mail, value)
     if not master:
-        err = str(resp.get("Error") or "unbekannt")
         return False, (
             "Google hat die Anmeldung abgelehnt (%s). App-Passwoerter nimmt "
             "Google fuer Keep nicht mehr an. Nimm den Cookie 'oauth_token' "
             "von accounts.google.com/EmbeddedSetup (beginnt mit oauth2_4/) "
-            "und fuege ihn direkt ein - er ist nur einmal gueltig." % err)
-    secrets_store.set_value(_MASTER, master)
-    secrets_store.set_value(_EMAIL, mail)
+            "und fuege ihn direkt ein - er ist nur einmal gueltig."
+            % (err or "unbekannt"))
+    _save_master(mail, master)
     for name in (_OAUTH, _PASSWORD):
         try:
             secrets_store.delete(name)
@@ -321,8 +372,10 @@ def _status():
                       "action='erstellen', 'liste', 'suchen'."
                       % (secrets_store.get(_EMAIL), count))
     except _NeedLogin:
-        return False, ("Die Keep-Anmeldung wird von Google abgelehnt. Sag "
-                       "'Keep anmelden' fuer einen neuen App-Passwort-Login.")
+        return False, ("Google lehnt den gespeicherten Keep-Token ab - nach "
+                       "einem Passwortwechsel ist er ungueltig. Sag 'Keep "
+                       "anmelden', dann oeffne ich das Feld fuer den Cookie "
+                       "oauth_token (accounts.google.com/EmbeddedSetup).")
     except Exception as exc:
         return False, "Google Keep antwortet nicht: %s" % exc
 

@@ -1,4 +1,4 @@
-"""Bau-Modus: grosse Aufgaben bekommen Zeit statt einer Kurzantwort.
+"""Bau-Modus und Aufgabenmodus: Bau-Auftraege bekommen Zeit statt Kurzantwort.
 
 Jarvis ist auf schnelle Sprachantworten optimiert (1-2 Saetze, wenige
 Werkzeuge). Fuer "erstelle mir eine kleine App", "bau die Seite 1 zu 1 nach"
@@ -8,10 +8,21 @@ sechs Schritten zusammen und liefert etwas Halbfertiges.
 ``is_build_task()`` erkennt solche Auftraege; der Agent gibt ihnen mehr
 Schritte, mehr Zeit und einen zusaetzlichen Prompt-Block, und die
 Statusanzeige zeigt einen Fortschritt in Prozent.
+
+Schritt 9: Die Plan-Logik fuer das Tool ``plan`` liegt im neutralen Modul
+``jarvis.tools.task_plan`` und wird hier fuer den Aufgabenmodus re-exportiert.
 """
 from __future__ import annotations
 
 import re
+
+from jarvis.tools.task_plan import (  # noqa: F401  (Re-Export fuer task_mode)
+    PLAN_MAX_STEPS,
+    PLAN_STATUS_ICONS,
+    PLAN_STATUS_LABELS,
+    PlanStep,
+    TaskPlan,
+)
 
 # Schritte und Zeitbudget im Bau-Modus (mehr als die normalen 6-8 Schritte).
 BUILD_MAX_STEPS = 30
@@ -57,6 +68,7 @@ _VERB_RE = re.compile(
 _OBJECT_RE = re.compile(
     r"\b(?:app|anwendung|programm|seite|website|webseite|webauftritt"
     r"|landingpage|landing-page|html|html-datei|css|javascript|projekt"
+    r"|datei|dateien|funktion|klasse|modul"
     r"|spiel|tool|werkzeug|skript|script|dashboard|portfolio|shop|clone"
     r"|autoklicker|bot|vorlage|praesentation|präsentation)\b",
     re.IGNORECASE,
@@ -85,6 +97,15 @@ def is_build_task(user_text: str) -> bool:
     text = str(user_text or "").strip()
     if len(text) < 8 or len(text) > 400:
         return False
+    # "Bau dir ein Tool dafuer" ist ein Wunsch nach einem Werkzeug fuer Jarvis
+    # selbst (Steuerung), kein Datei-/Webseiten-Bauauftrag. Der Bau-Modus wuerde
+    # sonst die Steuerungstools sperren und eine index.html schreiben.
+    if (re.search(r"\b(?:bau\w*|erstell\w*|mach\w*|gib\w*)\s+(?:dir|f\u00fcr\s+dich|fuer\s+dich)?\s*(?:mal\s+)?(?:ein(?:en)?\s+)?(?:tool|werkzeug)\b", text, re.I)
+            and not re.search(r"\b(?:html|seite|website|webseite|app|anwendung|spiel|programm|dashboard|portfolio|shop|clone|landingpage)\b", text, re.I)):
+        return False
+    # Reine Steuerungsbefehle (Maus/Tastatur/Fenster) sind nie ein Bauauftrag.
+    if re.search(r"\b(?:maus|tastatur|cursor|klick|tippe|fenster|vollbild|minimier\w*|maximier\w*)\b", text, re.I) and not re.search(r"\b(?:html|website|webseite|landingpage|spiel|dashboard|portfolio|shop)\b", text, re.I):
+        return False
     if _SMALL_RE.search(text) and not _HINT_RE.search(text):
         return False
     has_object = bool(_OBJECT_RE.search(text))
@@ -96,7 +117,7 @@ def is_build_task(user_text: str) -> bool:
 # Eigener System-Prompt fuer den Bau-Modus. Er ERSETZT den Sprach-Prompt:
 # dessen Regeln ("1-2 Saetze, muendlich, kein Markdown") sind das Gegenteil
 # von dem, was fuer eine vollstaendige Seite oder App gebraucht wird.
-_BUILD_PROMPT_HEAD = """Du bist Jarvis, ein KI-Assistent auf einem Windows-PC, und arbeitest jetzt im
+_BUILD_PROMPT_HEAD = """Du bist Jarvis, ein KI-Assistent auf diesem PC, und arbeitest jetzt im
 BAU-MODUS. Der Nutzer will ein FERTIGES Ergebnis (Webseite, App, Datei, Projekt)
 - keine Beschreibung, keine Skizze, keinen Platzhalter. Du hast Zeit und viele
 Werkzeug-Schritte.

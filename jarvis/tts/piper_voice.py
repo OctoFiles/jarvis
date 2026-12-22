@@ -33,6 +33,36 @@ def _voice_url_path(voice_name: str) -> str:
         return f"de/de_DE/thorsten/medium"
 
 
+def _load_voice_class():
+    """Importiert ``PiperVoice`` aus dem piper-Paket.
+
+    Das Paket heisst seit 1.9 ``piper_tts``; ``piper`` ist nur ein Alias, der
+    ``import piper_tts`` macht und danach ``piper_tts.__all__`` liest. Liegt
+    unter diesem Namen bereits ein anderes Modul im Speicher - unser eigenes
+    ``jarvis/tts/piper_tts.py`` heisst genauso -, fehlt ``__all__`` und der
+    Import scheitert mit "module 'piper_tts' has no attribute '__all__'".
+    Dann wird der belegte Name verworfen und das echte Paket geladen.
+    """
+    import sys as _sys
+
+    try:
+        from piper import PiperVoice
+        return PiperVoice
+    except Exception:
+        stale = _sys.modules.get("piper_tts")
+        path = str(getattr(stale, "__file__", "") or "").replace("\\", "/")
+        if stale is not None and "site-packages" not in path:
+            _sys.modules.pop("piper_tts", None)
+            _sys.modules.pop("piper", None)
+            for name in [
+                key for key in list(_sys.modules)
+                if key.startswith("piper.") or key.startswith("piper_tts.")
+            ]:
+                _sys.modules.pop(name, None)
+        from piper_tts import PiperVoice
+        return PiperVoice
+
+
 class PiperTTS:
     def __init__(self, model_dir: str, voice_name: str = "de_DE-thorsten-medium",
                  allow_downloads: bool = False) -> None:
@@ -69,7 +99,7 @@ class PiperTTS:
         if not self.allow_downloads:
             notify(
                 f"Stimme '{self.voice_name}' ist nicht installiert und automatische "
-                "Downloads sind deaktiviert - es wird die Windows-Stimme verwendet."
+                "Downloads sind deaktiviert - es wird die System-Stimme verwendet."
             )
             return False
         notify(f"Lade neuronale Stimme '{self.voice_name}' herunter (~einmalig) ...")
@@ -114,7 +144,7 @@ class PiperTTS:
             if not self.ensure_model(notify):
                 return False
             try:
-                from piper import PiperVoice
+                PiperVoice = _load_voice_class()
 
                 notify("Starte neuronale Stimme ...")
                 self._voice = PiperVoice.load(

@@ -1,12 +1,16 @@
-"""App-spezifische Lautstärke und Funk-Schalter (WLAN/Bluetooth).
+"""App-spezifische Lautstaerke und Funk-Schalter (WLAN/Bluetooth).
 
-- App-Volumen ueber pycaw (Windows Core Audio Sessions).
-- WLAN/Bluetooth ueber die WinRT-Radio-API (winsdk), ohne Adminrechte.
+Windows: App-Volumen ueber pycaw (Core Audio Sessions), Funk ueber die
+WinRT-Radio-API (winsdk).
+Linux (Nobara/CachyOS): App-Volumen ueber ``pactl`` (PipeWire-Sink-Inputs),
+Funk ueber ``nmcli``/``bluetoothctl``/``rfkill`` - alles in
+``jarvis.utils.platform_compat``.
 """
 from __future__ import annotations
 
 from typing import List, Optional, Tuple
 
+from jarvis.utils import platform_compat
 from jarvis.utils.logger import log
 
 _APP_ALIASES = {
@@ -68,6 +72,8 @@ def _session_matches(session, app_name: str) -> bool:
 
 def list_audio_apps() -> Tuple[bool, str]:
     """Listet Apps mit aktiver Audio-Session inkl. Lautstaerke auf."""
+    if platform_compat.IS_LINUX:
+        return platform_compat.list_audio_apps()
     try:
         sessions = _get_sessions()
     except Exception as exc:
@@ -128,6 +134,16 @@ def set_app_volume(app_name: str, volume: float) -> Tuple[bool, str]:
         volume = max(0, min(100, int(float(volume))))
     except (OverflowError, TypeError, ValueError):
         return False, "'volume' muss zwischen 0 und 100 liegen."
+    if platform_compat.IS_LINUX:
+        # Alias aufloesen ("chrome browser" -> "chrome"), sonst findet
+        # pactl die Audio-Session nicht.
+        _target, candidates = _target_names(app_name)
+        result = (False, f"Keine laufende Audio-Session fuer '{app_name}' gefunden.")
+        for candidate in candidates or (app_name,):
+            result = platform_compat.set_app_volume(candidate, volume)
+            if result[0]:
+                return True, result[1]
+        return result
     try:
         session = _find_session(app_name)
         if session is None:
@@ -154,6 +170,17 @@ def set_app_volume(app_name: str, volume: float) -> Tuple[bool, str]:
 
 def get_active_window_name() -> str:
     """Liefert den Prozessnamen (ohne .exe) des aktuell aktiven Fensters."""
+    if platform_compat.IS_LINUX:
+        pid = platform_compat.active_window_pid()
+        if not pid:
+            return ""
+        try:
+            import psutil
+
+            return (psutil.Process(pid).name() or "").removesuffix(".exe")
+        except Exception as exc:
+            log.debug("Aktives Fenster nicht lesbar: %s", exc)
+            return ""
     try:
         import win32gui
         import win32process
@@ -196,6 +223,14 @@ def set_active_window_volume(volume: float) -> Tuple[bool, str]:
 def mute_app(app_name: str, muted: str = "on") -> Tuple[bool, str]:
     """Stellt eine einzelne App stumm ('on') oder schaltet Ton wieder an ('off')."""
     should_mute = str(muted or "on").lower() in ("on", "true", "1", "ja", "an", "stumm")
+    if platform_compat.IS_LINUX:
+        _target, candidates = _target_names(app_name)
+        result = (False, f"Keine laufende Audio-Session fuer '{app_name}' gefunden.")
+        for candidate in candidates or (app_name,):
+            result = platform_compat.mute_app(candidate, should_mute)
+            if result[0]:
+                return result
+        return result
     try:
         session = _find_session(app_name)
         if session is None:
@@ -218,6 +253,8 @@ def _endpoint_volume():
 
 def get_system_volume() -> Tuple[bool, str]:
     """Liefert die aktuelle System-Master-Lautstaerke (0-100) und Stumm-Status."""
+    if platform_compat.IS_LINUX:
+        return platform_compat.get_system_volume()
     try:
         vol = _endpoint_volume()
         level = int(round(vol.GetMasterVolumeLevelScalar() * 100))
@@ -234,6 +271,8 @@ def set_system_volume(volume) -> Tuple[bool, str]:
         volume = max(0, min(100, int(float(volume))))
     except (OverflowError, TypeError, ValueError):
         return False, "'volume' muss zwischen 0 und 100 liegen."
+    if platform_compat.IS_LINUX:
+        return platform_compat.set_system_volume(volume)
     try:
         vol = _endpoint_volume()
         vol.SetMasterVolumeLevelScalar(volume / 100.0, None)
@@ -250,6 +289,8 @@ def set_system_volume(volume) -> Tuple[bool, str]:
 def mute_system(muted: str = "on") -> Tuple[bool, str]:
     """Stellt das gesamte System stumm ('on') oder schaltet den Ton wieder an ('off')."""
     should_mute = str(muted or "on").lower() in ("on", "true", "1", "ja", "an", "stumm")
+    if platform_compat.IS_LINUX:
+        return platform_compat.mute_system(should_mute)
     try:
         vol = _endpoint_volume()
         vol.SetMute(bool(should_mute), None)
@@ -310,6 +351,9 @@ def set_radio(device: str, enabled: str) -> Tuple[bool, str]:
         return False, "Unbekanntes Geraet. Erlaubt: 'wlan' oder 'bluetooth'."
     turn_on = str(enabled or "").lower() in ("on", "an", "ein", "true", "1", "enable")
     label = "WLAN" if kind == "wifi" else "Bluetooth"
+
+    if platform_compat.IS_LINUX:
+        return platform_compat.set_radio(kind, turn_on)
 
     import asyncio
 

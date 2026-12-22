@@ -62,6 +62,16 @@ class AudioRecorder:
             raise MicUnavailableError(
                 "Das Paket 'sounddevice' fehlt: pip install sounddevice"
             ) from exc
+        except OSError as exc:
+            # sounddevice laeuft, findet aber die Systembibliothek PortAudio
+            # nicht (Linux: libportaudio.so.2). Ohne diesen Zweig kam ein rohes
+            # OSError aus dem Aufnahmestart, das die Sprachsteuerung nicht als
+            # Mikrofonfehler erkannt hat.
+            raise MicUnavailableError(
+                "PortAudio fehlt - Mikrofon nicht nutzbar "
+                f"({exc}). Nobara/Fedora: sudo dnf install portaudio, "
+                "CachyOS/Arch: sudo pacman -S portaudio"
+            ) from exc
         last_error = None
         for rate, channels in CAPTURE_ATTEMPTS:
             try:
@@ -87,11 +97,19 @@ class AudioRecorder:
                 continue
         log.warning("Mikrofon konnte nicht gestartet werden (%s)", last_error)
         raise MicUnavailableError(
-            "Mikrofon nicht verfuegbar. Ist ein Mikrofon angeschlossen und in "
-            f"Windows aktiviert? ({last_error})"
+            "Mikrofon nicht verfuegbar. Ist ein Mikrofon angeschlossen und im "
+            f"System aktiviert? ({last_error})"
         )
 
     def _callback(self, indata, frames, time_info, status) -> None:  # noqa: ARG002
+        # PortAudio beendet den Stream, wenn der Callback eine Ausnahme wirft.
+        # Ein einzelner Rechenfehler darf die Aufnahme nicht abwuergen.
+        try:
+            self._process_block(indata, status)
+        except Exception:
+            log.debug("Audio-Block konnte nicht verarbeitet werden", exc_info=True)
+
+    def _process_block(self, indata, status) -> None:
         if status:
             log.debug("Audio-Status: %s", status)
         samples = np.asarray(indata, dtype=np.float32)

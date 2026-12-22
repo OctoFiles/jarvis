@@ -116,7 +116,7 @@ def test_main_window() -> int:
         befehle: list[str] = []
         gestartet: list[bool] = []
         window.submit_user_text = lambda text: befehle.append(text)
-        window.voice.start_once = lambda: gestartet.append(True)
+        window.voice.request_once = lambda: gestartet.append(True)
         window.voice.is_listening = lambda: False
 
         # ---- Toggle --------------------------------------------------

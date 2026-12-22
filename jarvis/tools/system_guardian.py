@@ -16,7 +16,9 @@ from PySide6.QtCore import QObject, QThread, Signal
 from jarvis.utils.logger import log
 
 # Bekannte VPN-Adapter-Namen (an dein VPN anpassen)
-VPN_ADAPTERS = ("tailscale", "wireguard", "tap-windows", "openvpn", "nordlynx", "wintun")
+# Linux: wg0/tun0, Windows: WireGuard/TAP/Wintun.
+VPN_ADAPTERS = ("tailscale", "wireguard", "tap-windows", "openvpn", "nordlynx",
+                "wintun", "wg", "tun")
 
 
 class ResourceWatch:

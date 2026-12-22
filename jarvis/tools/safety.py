@@ -5,6 +5,7 @@ import os
 from typing import Iterable
 
 CRITICAL_PROCESSES = {
+    # Windows
     "winlogon.exe",
     "csrss.exe",
     "smss.exe",
@@ -17,6 +18,29 @@ CRITICAL_PROCESSES = {
     "dwm.exe",
     "fontdrvhost.exe",
     "winlogon",
+    # Linux (Nobara/Fedora, CachyOS/Arch): Init, Session, Display-Server
+    "systemd",
+    "init",
+    "kthreadd",
+    "systemd-journald",
+    "systemd-logind",
+    "systemd-udevd",
+    "dbus-daemon",
+    "dbus-broker",
+    "kwin_wayland",
+    "kwin_x11",
+    "plasmashell",
+    "gnome-shell",
+    "Xorg",
+    "Xwayland",
+    "pipewire",
+    "pipewire-pulse",
+    "wireplumber",
+    "polkitd",
+    "gdm",
+    "gdm-wayland-session",
+    "sddm",
+    "sshd",
 }
 
 DANGEROUS_SCRIPT_SUFFIXES = {
@@ -50,6 +74,18 @@ CREDENTIAL_PATH_PARTS = {
     "keepass",
     ".ssh",
     "dpapi",
+    # Linux: Browser-Profile, Schluesselbunde und Passwort-Speicher
+    # (Pfade werden vor dem Vergleich kleingeschrieben).
+    ".config/google-chrome",
+    ".config/chromium",
+    ".config/microsoft-edge",
+    ".config/bravesoftware",
+    ".config/vivaldi",
+    ".mozilla/firefox",
+    ".local/share/keyrings",
+    ".password-store",
+    ".gnupg",
+    ".pki",
 }
 
 # Nur echte Passwort-Speicher. Frueher standen hier generische Woerter wie
@@ -79,7 +115,10 @@ CREDENTIAL_EXTENSIONS = {
 def is_critical_process(process_name: str) -> bool:
     name = os.path.basename((process_name or "").strip().lower())
     stem = os.path.splitext(name)[0]
-    return name in CRITICAL_PROCESSES or stem in CRITICAL_PROCESSES
+    # Beidseitig kleinschreiben: in CRITICAL_PROCESSES stehen Linux-Namen
+    # wie "Xorg"/"Xwayland" mit Grossbuchstaben, die sonst nie greifen.
+    critical = {entry.lower() for entry in CRITICAL_PROCESSES}
+    return name in critical or stem in critical
 
 
 def _normalized_real(path: str) -> str:

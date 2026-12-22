@@ -1,4 +1,4 @@
-"""Kontrollierte Prozessverwaltung fuer Windows.
+"""Kontrollierte Prozessverwaltung (Windows und Linux).
 
 Ergaenzt die bestehende Werkzeug-Registry um:
 - Auflisten/Suchen von Prozessen (PID, CPU, RAM, Status, kritische Markierung)
@@ -35,6 +35,20 @@ EXTRA_PROTECTED_PROCESSES = {
     "idle",
     "jarvis.exe",
     "jarvis",
+    # Linux: Sitzung/Desktop - ein Kill beendet die grafische Sitzung.
+    "kwin_wayland",
+    "kwin_x11",
+    "plasmashell",
+    "ksmserver",
+    "gnome-shell",
+    "Xorg",
+    "Xwayland",
+    "dbus-daemon",
+    "dbus-broker",
+    "systemd-logind",
+    "pulseaudio",
+    "pipewire",
+    "wireplumber",
 }
 
 MAX_PROCESSES = 200
@@ -53,10 +67,8 @@ def is_protected_process(name: str) -> bool:
         return True
     # is_critical_process erwartet den echten Dateinamen (svchost.exe) ODER
     # den Stamm (system); deshalb hier NICHT vorsaeglich .exe entfernen.
-    return (
-        is_critical_process(basename)
-        or stem in {n.removesuffix(".exe") for n in EXTRA_PROTECTED_PROCESSES}
-    )
+    extra = {n.casefold().removesuffix(".exe") for n in EXTRA_PROTECTED_PROCESSES}
+    return is_critical_process(basename) or stem in extra
 
 
 def _iter_processes():

@@ -24,7 +24,12 @@ def weather(city: str) -> Tuple[bool, str]:
         url = f"https://wttr.in/{urllib.parse.quote(c)}?format=3"
         response = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
         response.raise_for_status()
-        return True, response.text.strip()
+        text = response.text.strip()
+        low = text.lower()
+        # wttr.in antwortet auch bei Tippfehlern mit HTTP 200 und einem Text.
+        if not text or "unknown location" in low or low.startswith("<"):
+            return False, f"Stadt '{c}' nicht gefunden. Versuch es mit einem anderen Namen."
+        return True, text
     except Exception as exc:  # noqa: BLE001
         return False, f"Wetter nicht verfuegbar: {exc}"
 

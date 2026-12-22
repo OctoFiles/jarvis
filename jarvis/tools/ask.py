@@ -60,6 +60,22 @@ def answer(text: str) -> bool:
     return True
 
 
+def cancel() -> bool:
+    """Bricht eine offene Rueckfrage ab (z. B. bei "stopp").
+
+    Der wartende Durchlauf bekommt eine leere Antwort und laeuft weiter,
+    statt bis zum Timeout (180 s) zu blockieren.
+    """
+    with _LOCK:
+        if not _STATE["open"]:
+            return False
+        _STATE["antwort"] = ""
+        _STATE["open"] = False
+        _EVENT.set()
+    log.info("Rueckfrage abgebrochen")
+    return True
+
+
 def ask(frage: str, optionen: str = "", timeout: float = DEFAULT_TIMEOUT) -> str:
     """Zeigt die Frage und wartet auf die Antwort (String, ggf. leer)."""
     text = str(frage or "").strip()[:600]

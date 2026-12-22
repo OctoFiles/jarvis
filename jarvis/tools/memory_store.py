@@ -55,12 +55,21 @@ def save_memory(entries: List[dict]) -> None:
     try:
         from jarvis.memory import store as _mem
         now = _mem.time.time()
-        rows = []
+        # Gleiche Schluessel (ohne Gross/Klein-Unterschied) nur einmal, der
+        # letzte Stand gewinnt - wie bei remember(). Sonst entstehen Dubletten.
+        deduped = {}
         for e in entries[-MEMORY_LIMIT:]:
             key = str(e.get("subject") or "").strip()
             detail = str(e.get("detail") or "").strip()
-            if key and detail:
-                rows.append((key, detail, now, now))
+            if not key or not detail:
+                continue
+            ts = e.get("ts")
+            try:
+                stamp = float(ts) if ts is not None else now
+            except (TypeError, ValueError):
+                stamp = now
+            deduped[key.lower()] = (key, detail, stamp, stamp)
+        rows = list(deduped.values())
         with _mem._LOCK:
             _conn, _ = _mem._connect()
             try:

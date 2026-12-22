@@ -137,6 +137,7 @@ class TelegramBridge:
             app.add_handler(CommandHandler("status", self._cmd_status))
             app.add_handler(CommandHandler("presets", self._cmd_presets))
             app.add_handler(CommandHandler("last", self._cmd_last))
+            app.add_handler(CommandHandler("clip", self._cmd_clip))
             app.add_handler(CallbackQueryHandler(self._on_callback))
             app.add_handler(
                 MessageHandler(filters.TEXT, self._on_text)
@@ -321,6 +322,7 @@ class TelegramBridge:
             "/status - Jarvis-Status\n"
             "/presets - Presets anzeigen\n"
             "/last - letzte Chat-Eintraege\n"
+            "/clip - letzten Bildschirm-Clip speichern\n"
             "/start - neu verbinden\n\n"
             "Tipp: Bild senden = Jarvis analysiert es."
         )
@@ -359,6 +361,15 @@ class TelegramBridge:
         lines = self._read_chat_log()
         await update.message.reply_text(lines or "Noch keine Eintraege heute.")
 
+    async def _cmd_clip(self, update, context) -> None:
+        ids = self._authorize(update)
+        if ids is None:
+            return
+        self._remember(ids)
+        await update.message.reply_text("Clip wird gespeichert ...")
+        self._queue_chat(ids)
+        self.agent.submit("clip that", source="telegram", origin="telegram")
+
     # ------------------------------------------------------------------
     # Nachrichten
     # ------------------------------------------------------------------
@@ -372,7 +383,7 @@ class TelegramBridge:
             return
         self._log_to_gui(text)
         self._queue_chat(ids)
-        self.agent.submit(text, source="telegram")
+        self.agent.submit(text, source="telegram", origin="telegram")
 
     async def _on_photo(self, update, context) -> None:
         ids = self._authorize(update)

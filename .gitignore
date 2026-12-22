@@ -6,6 +6,9 @@ __pycache__/
 .venv/
 venv/
 env/
+venv-linux/
+# Linux-Build der Einzeldatei (PyInstaller, ~440 MB)
+dist-linux/
 *.egg-info/
 
 # Build-Artefakte
@@ -25,6 +28,10 @@ JarvisData/
 *.pfx
 credentials*.json
 config.local.json
+# Mitwandernde Zugangs-Sicherung (Google-Login, Tokens). Das Repo ist
+# oeffentlich - deshalb darf diese Datei nie bei GitHub landen.
+jarvis/secrets_backup.json*
+jarvis/config_backup.json*
 
 # Modelle und lokal heruntergeladene Stimmen
 Models/
@@ -36,7 +43,23 @@ tools/llama/
 tools/llama-cpu/
 tools/llama-cpu.zip
 
+# Standort-Begleit-App: lokales APK, Build-Ordner und Signaturschluessel
+tools/phone_location/build/
+tools/phone_location/*.apk
+tools/phone_location/*.jks
+
+# Android-App: nie gebaute Pakete, Signaturschluessel oder Build-Ordner
+android/build/
+*.apk
+*.idsig
+*.jks
+*.keystore
+*.p12
+
 # Interne Backups, Audit- und Entwicklungsdateien
+backups/
+backup-schritt-*/
+PROMPT_FUER_ANDERE_KI.md
 job11_backups/
 job9_backups/
 job_tts_backup_*/

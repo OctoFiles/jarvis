@@ -184,6 +184,30 @@ def test_window_wiring() -> None:
         window._on_wake_detected()
         app.processEvents()
         assert not hud.isVisible(), "Widget ploppt auch bei offenem Fenster auf"
+
+        # Der Sprachschalter bleibt an, wenn ein Thread unerwartet endet -
+        # nur ein bewusstes Ausschalten hakt ihn ab.
+        window._voice_wanted = True
+        window._reset_listen_buttons()
+        assert window.voice_toggle.isChecked(), \
+            "Sprachschalter wurde durch Thread-Ende ausgeschaltet"
+        assert not window.mic_button.isChecked()
+        timer = getattr(window, "_voice_restart_timer", None)
+        if timer is not None:
+            timer.stop()
+        window._voice_wanted = False
+        window._reset_listen_buttons()
+        assert not window.voice_toggle.isChecked(), \
+            "bewusstes Ausschalten wurde nicht uebernommen"
+
+        # Mikrofonknopf nutzt dieselbe Einzelaufnahme (ohne Dauerbetrieb
+        # zu stoppen) und bleibt kein Dauerzustand.
+        calls = []
+        window.voice.request_once = lambda: calls.append(1)
+        window.mic_button.setChecked(True)
+        app.processEvents()
+        assert calls == [1], "Mikrofonknopf startet keine Einzelaufnahme"
+        assert not window.mic_button.isChecked()
     finally:
         try:
             window.voice.stop_listening()

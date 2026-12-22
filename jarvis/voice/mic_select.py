@@ -32,8 +32,18 @@ def is_loopback(name: str) -> bool:
     return any(hint in lowered for hint in LOOPBACK_HINTS)
 
 
-def input_devices(exclude_loopback: bool = False) -> list[dict]:
-    """Alle Eingabegeraete mit Index, Name, Host-API und Kanalzahl."""
+def input_devices(exclude_loopback: bool = False,
+                  include_jack: bool = False) -> list[dict]:
+    """Alle Eingabegeraete mit Index, Name, Host-API und Kanalzahl.
+
+    Auf Linux liefert PortAudio neben den echten ALSA-/PipeWire-Geraeten eine
+    Reihe virtueller JACK-Knoten (App-Ausgaenge, Monitore, z.B. "VLC media
+    player" oder "Fresh 'n Rebel ... Analog Stereo"). Diese sind oft gar nicht
+    mit dem Mikrofon verbunden. Ein per Name gespeichertes JACK-Geraet landete
+    genau dort und das Wake-Word blieb stumm. JACK-Geraete werden deshalb
+    standardmaessig uebersprungen; echte Mikrofone kommen ueber PipeWire/ALSA
+    ("pipewire", "default" oder das ALSA-Hardwaregeraet).
+    """
     try:
         import sounddevice as sd
         devices = sd.query_devices()
@@ -52,6 +62,8 @@ def input_devices(exclude_loopback: bool = False) -> list[dict]:
             api = str(hostapis[int(dev.get("hostapi", 0))]["name"])
         except Exception:  # noqa: BLE001
             api = ""
+        if not include_jack and "jack" in api.lower():
+            continue
         result.append({
             "index": index,
             "name": name,

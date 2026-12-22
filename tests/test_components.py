@@ -36,7 +36,7 @@ assert ok, err
 # Tool-Anzahl waeht mit dem Projekt (war frueher 14) - hier nur pruefen,
 # dass die Kern-Tools vollstaendig registriert sind.
 assert len(registry.names) >= 14, registry.names
-specs = registry.specs_json()
+specs = registry.specs_json(full=True)
 for name in ["open_app", "close_app", "open_url", "open_path", "type_text",
              "press_key", "click", "move_mouse", "scroll", "screenshot",
              "read_screen", "read_clipboard", "get_active_window", "play_music"]:

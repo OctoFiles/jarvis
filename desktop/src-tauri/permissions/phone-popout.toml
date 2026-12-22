@@ -1,0 +1,44 @@
+# Eigene Tauri-Befehle fuer die Handy-Pop-outs. Ohne diese Eintraege lehnt
+# die ACL Aufrufe aus der geladenen Web-Oberflaeche (http://127.0.0.1) ab.
+
+[[permission]]
+identifier = "allow-phone-popout-open"
+description = "Erlaubt das Oeffnen eines Handy-Pop-out-Fensters"
+commands.allow = ["open_phone_popout"]
+
+[[permission]]
+identifier = "allow-phone-popout-close"
+description = "Erlaubt das Schliessen eines Handy-Pop-out-Fensters ohne Beenden-Ereignis"
+commands.allow = ["close_phone_popout"]
+
+[[permission]]
+identifier = "allow-phone-popout-beenden"
+description = "Erlaubt Beenden aus dem Pop-out"
+commands.allow = ["popout_close"]
+
+[[permission]]
+identifier = "allow-phone-popout-dock"
+description = "Erlaubt Zurueck ins Hauptfenster"
+commands.allow = ["popout_dock"]
+
+[[permission]]
+identifier = "allow-phone-popout-top"
+description = "Erlaubt Immer im Vordergrund an/aus"
+commands.allow = ["popout_set_always_on_top"]
+
+[[permission]]
+identifier = "allow-phone-popout-fullscreen"
+description = "Erlaubt Vollbild an/aus"
+commands.allow = ["popout_toggle_fullscreen"]
+
+[[set]]
+identifier = "phone-popout"
+description = "Alle Befehle fuer die Handy-Pop-out-Fenster"
+permissions = [
+  "allow-phone-popout-open",
+  "allow-phone-popout-close",
+  "allow-phone-popout-beenden",
+  "allow-phone-popout-dock",
+  "allow-phone-popout-top",
+  "allow-phone-popout-fullscreen",
+]

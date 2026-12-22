@@ -14,6 +14,30 @@ from typing import Any, Dict, List, Optional, Tuple
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
 
 
+def _normalize_args(item: Dict[str, Any]) -> Dict[str, Any]:
+    """Argumente als Dict - auch wenn das Modell sie als JSON-Text liefert.
+
+    Schwache Modelle schreiben haeufig ``"arguments": "{\\"name\\": \\"X\\"}"``
+    (String statt Objekt) oder nennen das Feld ``parameters``. Vorher fielen
+    solche Aufrufe mit leeren Argumenten durch und das Tool schlug fehl.
+    """
+    args: Any = None
+    for key in ("arguments", "parameters", "args"):
+        if key in item:
+            args = item.get(key)
+            break
+    if isinstance(args, str):
+        text = args.strip()
+        if not text:
+            return {}
+        try:
+            loaded = json.loads(text)
+        except Exception:
+            return {}
+        args = loaded
+    return args if isinstance(args, dict) else {}
+
+
 def _try_parse(candidate: str) -> Optional[Dict[str, Any]]:
     candidate = candidate.strip()
     if not candidate.startswith("{"):
@@ -23,10 +47,10 @@ def _try_parse(candidate: str) -> Optional[Dict[str, Any]]:
     except json.JSONDecodeError:
         return None
     if isinstance(obj, dict) and isinstance(obj.get("tool"), str):
-        args = obj.get("arguments", {})
-        if not isinstance(args, dict):
-            args = {}
-        return {"tool": obj["tool"].strip(), "arguments": args}
+        tool = obj["tool"].strip()
+        if not tool:
+            return None
+        return {"tool": tool, "arguments": _normalize_args(obj)}
     return None
 
 
@@ -48,10 +72,10 @@ def _calls_from_obj(obj: Any) -> List[Dict[str, Any]]:
     def add(item: Any) -> None:
         if not isinstance(item, dict) or not isinstance(item.get("tool"), str):
             return
-        args = item.get("arguments", {})
-        if not isinstance(args, dict):
-            args = {}
-        calls.append({"tool": item["tool"].strip(), "arguments": args})
+        tool = item["tool"].strip()
+        if not tool:
+            return
+        calls.append({"tool": tool, "arguments": _normalize_args(item)})
 
     if isinstance(obj, list):
         for item in obj:
@@ -179,6 +203,12 @@ def extract_tool_calls(text: str) -> Tuple[List[Dict[str, Any]], str]:
     for start, end in sorted(spans, reverse=True):
         display = display[:start] + display[end:]
     display = _FENCE_RE.sub("", display).strip()
+    # Uebrig gebliebene Array-Klammern/Kommas (z.B. aus "[{...},{...}]")
+    # sind kein Text zum Anzeigen oder Vorlesen.
+    if display and not re.search(r"[A-Za-z0-9\u00c0-\u024f]", display):
+        display = ""
+    else:
+        display = re.sub(r"\[\s*[,\s]*\]", " ", display).strip()
     return unique, display
 
 

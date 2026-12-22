@@ -124,6 +124,34 @@ dass keine Aktion ohne Werkzeug läuft und jedes erwartete Werkzeug in der Liste
 `tests/test_parallel_tools.py` prüft Mehrfach-Aufrufe, echte Parallelität und den
 Risiko-Schutz; `tests/test_direct_commands.py` den LLM-freien Direktpfad.
 
+## 5b. Betriebssystem-Schicht (Windows und Linux)
+
+Jarvis läuft auf **Windows** und **Linux** (Nobara/Fedora, CachyOS/Arch,
+Wayland und X11). Alles, was sich zwischen den Systemen unterscheidet, steht
+in **`jarvis/utils/platform_compat.py`** – nicht in den Tool-Modulen:
+
+| Aufgabe | Funktion(en) |
+|---|---|
+| Datei/URL öffnen | `open_path`, `open_uri` |
+| Programme finden/starten | `desktop_entries`, `launch_by_name`, `find_executable`, `system_settings_command` |
+| Fenster | `focus_window`, `close_window`, `set_window_state`, `move_window`, `list_windows`, `window_control`, `move_all_windows` |
+| Lautstärke | `get_system_volume`, `set_system_volume`, `mute_system`, `set_microphone_mute`, `set_app_volume` |
+| Medien | `media_action`, `media_seek` (Linux: MPRIS) |
+| Audio-Effekte | `play_audio_file_async`, `play_wav_bytes`, `stop_audio` |
+| Screenshot/Helligkeit/Funk | `grab_screen_to_file`, `get_brightness`/`set_brightness`, `set_radio` |
+| System | `power_action`, `lock_screen`, `empty_trash`, `set_system_theme`, `set_wallpaper`, `set_autostart` |
+
+Regel für neue Werkzeuge: erst eine Funktion mit **beiden** Zweigen in
+`platform_compat` ergänzen, dann im Tool nur noch aufrufen. Fehlt unter Linux
+ein Hilfsprogramm, liefert die Funktion eine Meldung mit dem passenden
+`dnf`/`pacman`-Befehl (`install_hint`), statt eine Ausnahme zu werfen.
+
+Details, Backend-Tabelle und Wayland-Grenzen: **`README_LINUX.md`**.
+
+**Python:** 3.11–3.13 sind die erprobten Versionen. Python 3.14 (Nobara 44)
+läuft ebenfalls; `requirements.txt` wählt dort automatisch eine neuere
+`onnxruntime`-Version, weil es für 1.20.1 keine 3.14-Wheels gibt.
+
 ## 6. Projektstruktur (Kurzüberblick)
 - `main.py` – Einstiegspunkt (erstellt `QApplication` + `MainWindow`).
 - `jarvis/gui/` – Oberfläche: `main_window.py`, `chat_widget.py` (Sprechblasen).

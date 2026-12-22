@@ -11,16 +11,23 @@ from __future__ import annotations
 
 import base64
 import json
+import time
 from typing import Optional
 
 from jarvis.utils.logger import log
+from jarvis.voice.hallucination import (
+    clean_transcript,
+    is_low_energy,
+    wav_energy_stats,
+)
 
 GEMINI_HOST = "generativelanguage.googleapis.com"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 # Google benennt Audio-Modelle regelmaessig um und schaltet alte fuer neue
 # Keys ab ("no longer available to new users"). Deshalb wird bei einem
 # Modell-Fehler der naechste Name probiert, statt die Erkennung aufzugeben.
-FALLBACK_MODELS = ("gemini-3.8-flash", "gemini-2.5-flash-lite", "gemini-2.5-flash")
+FALLBACK_MODELS = ("gemini-flash-lite-latest", "gemini-3.1-flash-lite",
+                   "gemini-2.5-flash-lite", "gemini-2.5-flash")
 # Inline-Audio ist auf 20 MB Anfrage begrenzt; Base64 blaeht um 4/3 auf.
 MAX_AUDIO_BYTES = 12_000_000
 
@@ -68,15 +75,37 @@ def transcribe_wav(
         raise CloudSTTError(
             f"Aufnahme zu gross fuer Gemini ({len(wav_bytes) / 1_000_000:.1f} MB)"
         )
+    stats = wav_energy_stats(wav_bytes)
+    if stats is not None and is_low_energy(stats):
+        log.info(
+            "Gemini-STT uebersprungen (Stille/Rauschen, rms=%.4f, sprache=%.2f)",
+            stats.get("rms", 0.0), stats.get("speech_ratio", 0.0),
+        )
+        return ""
     candidates: list = []
     for name in ((model or DEFAULT_MODEL),) + FALLBACK_MODELS:
         clean = (name or "").strip()
         if clean and clean not in candidates:
             candidates.append(clean)
+    try:
+        budget = float(timeout)
+    except (TypeError, ValueError):
+        budget = 120.0
+    if budget <= 0:
+        budget = 120.0
+    # Gesamtzeit gilt fuer ALLE Modellversuche zusammen; sonst kann eine
+    # Kette aus Fallback-Modellen die Sprachsteuerung minutenlang blockieren.
+    deadline = time.monotonic() + budget
     last_error: Optional[CloudSTTError] = None
     for name in candidates:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            if last_error is None:
+                last_error = CloudSTTError("Zeitlimit fuer Gemini-Spracherkennung erreicht")
+            break
         try:
-            return _transcribe_once(wav_bytes, key, name, language, timeout)
+            text = _transcribe_once(wav_bytes, key, name, language, remaining)
+            return clean_transcript(text, stats=stats, logger=log)
         except CloudSTTError as exc:
             message = str(exc).lower()
             # Nur Modell-Probleme rechtfertigen einen zweiten Versuch;
@@ -125,7 +154,9 @@ def _transcribe_once(
     except ImportError as exc:  # httpx ist Pflichtabhaengigkeit des Clients
         raise CloudSTTError("httpx fehlt") from exc
     try:
-        response = httpx.post(url, json=payload, timeout=timeout)
+        total = max(1.0, float(timeout or 0))
+        request_timeout = httpx.Timeout(total, connect=min(5.0, total))
+        response = httpx.post(url, json=payload, timeout=request_timeout)
     except Exception as exc:  # noqa: BLE001 - Netzfehler -> lokaler Fallback
         raise CloudSTTError(f"Verbindung fehlgeschlagen: {exc}") from exc
     if response.status_code != 200:

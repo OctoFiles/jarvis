@@ -35,6 +35,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -280,10 +281,62 @@ def remove(name: str, registry=None) -> Tuple[bool, str]:
     return True, f"'{name}' ist entfernt (Sicherung liegt in skills/_backup)."
 
 
+def _bundled_skills_dir() -> str:
+    """Ordner der mitgelieferten Werkzeuge (Projekt bzw. PyInstaller-Paket)."""
+    candidates = []
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", "")
+        if meipass:
+            candidates.append(os.path.join(meipass, "skills"))
+    root = os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+    candidates.append(os.path.join(root, "skills"))
+    for path in candidates:
+        if os.path.isdir(path):
+            return path
+    return ""
+
+
+def sync_bundled_skills() -> List[str]:
+    """Kopiert fehlende mitgelieferte Werkzeuge in den Datenordner.
+
+    Auf einem frischen Rechner (neuer JarvisData-Ordner) fehlen sonst die
+    mitgelieferten Werkzeuge wie google_kalender/gmail/drive/google_keep,
+    obwohl die Dateien im Projekt liegen. Vorhandene Werkzeuge werden nie
+    ueberschrieben - selbst gebaute Aenderungen bleiben erhalten.
+    """
+    source = _bundled_skills_dir()
+    if not source:
+        return []
+    target = skills_dir()
+    copied: List[str] = []
+    try:
+        names = sorted(os.listdir(source))
+    except OSError:
+        return []
+    for filename in names:
+        if not filename.endswith(".py") or filename.startswith("_"):
+            continue
+        src = os.path.join(source, filename)
+        dst = os.path.join(target, filename)
+        if os.path.exists(dst) or not os.path.isfile(src):
+            continue
+        try:
+            shutil.copyfile(src, dst)
+            copied.append(filename[:-3])
+        except OSError:
+            log.exception("Mitgeliefertes Werkzeug '%s' konnte nicht kopiert "
+                          "werden", filename)
+    if copied:
+        log.info("Mitgelieferte Werkzeuge uebernommen: %s", ", ".join(copied))
+    return copied
+
+
 def load_installed(registry) -> List[str]:
     """Registriert alle vorhandenen Werkzeuge; liefert Fehlertexte."""
     bind(registry)
     errors: List[str] = []
+    sync_bundled_skills()
     try:
         files = sorted(f for f in os.listdir(skills_dir())
                        if f.endswith(".py") and not f.startswith("_"))

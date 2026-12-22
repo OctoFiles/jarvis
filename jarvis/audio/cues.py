@@ -1,7 +1,8 @@
 """Kurze, nicht-blockierende Audio-Rueckmeldungen fuer J.A.R.V.I.S.
 
-Erzeugt kleine WAV-Toene (Sinus mit Ein/Ausblende) und spielt sie ueber
-winsound asynchron ab - ohne die GUI oder den Agent-Thread zu blockieren.
+Erzeugt kleine WAV-Toene (Sinus mit Ein/Ausblende) und spielt sie
+asynchron ab (Windows: winsound, Linux: paplay/pw-play/ffplay ueber
+``jarvis.utils.platform_compat``) - ohne GUI oder Agent-Thread zu blockieren.
 
   - success(): angenehmer Zwei-Ton-Chime bei erledigter Aktion
   - error():   tiefer Buzz bei Fehlern
@@ -13,7 +14,8 @@ import io
 import math
 import struct
 import threading
-import winsound
+
+from jarvis.utils import platform_compat
 
 _SAMPLE_RATE = 44100
 
@@ -82,19 +84,16 @@ class CuePlayer:
         if not data:
             return
         with self._lock:
-            try:
-                winsound.PlaySound(None, winsound.SND_PURGE)
-            except Exception:
-                pass
             if self._last_wav:
                 self._retired_wav.append(self._last_wav)
                 while len(self._retired_wav) > 4:
                     del self._retired_wav[0]
             # Referenz halten, damit der Puffer waehrend der Async-Wiedergabe
-            # nicht vom Garbage Collector freigegeben wird.
+            # nicht vom Garbage Collector freigegeben wird (Windows:
+            # SND_MEMORY, Linux: temporaere Datei im Player).
             self._last_wav = data
             try:
-                winsound.PlaySound(self._last_wav, winsound.SND_MEMORY | winsound.SND_ASYNC)
+                platform_compat.play_wav_bytes(self._last_wav)
             except Exception:
                 pass
 

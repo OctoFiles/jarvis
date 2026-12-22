@@ -1,7 +1,14 @@
+# Jarvis - Python-Abhaengigkeiten
+#
+# Plattformen: Windows 10/11, Linux (Nobara/Fedora, CachyOS/Arch; Wayland + X11).
+# Systempakete (PortAudio, Tesseract, TTS-Stimmen) stehen in README_LINUX.md
+# bzw. werden von setup_linux.sh installiert.
+#
+# Windows-exklusive Pakete sind mit `; sys_platform == "win32"` markiert -
+# pip installiert sie unter Linux einfach nicht.
+
 PySide6>=6.6
 aiortc>=1.9
-dxcam>=0.0.5
-opencv-python-headless>=4.8
 requests>=2.31
 # HTTP/2 + Connection-Pooling fuer die LLM-Anbindung (Gemini & Co.)
 httpx[http2]>=0.27
@@ -13,36 +20,51 @@ faster-whisper>=1.0
 # andere Pakete (aiortc/Screen-Capture) brechen, deshalb gleicht
 # jarvis/voice/stt.py das zur Laufzeit aus (_relax_av_open).
 PyAutoGUI>=0.9.54
-PyGetWindow>=0.0.9
 psutil>=5.9
-pyperclip>=1.8
 Pillow>=10.0
 mss>=9.0
 pytesseract>=0.3.10
 pyttsx3>=2.90
 piper-tts>=1.2.0
-openwakeword>=0.6
-# onnxruntime ist die Basis von openwakeword, piper und kokoro. 1.31+ beendet
-# sich auf manchen CPUs beim Import mit einem Access Violation - 1.20.1 laeuft.
-onnxruntime==1.20.1
-pycaw>=20240210
-winsdk>=1.0.0b10
-pyinstaller>=6.0
+# openWakeWord ("Hey Jarvis"): Windows aus requirements. Unter Linux fehlt
+# tflite-runtime fuer Python 3.12+ - Jarvis nutzt ohnehin das ONNX-Backend,
+# deshalb installiert setup_linux.sh es separat mit --no-deps.
+openwakeword>=0.6 ; sys_platform == "win32"
+# onnxruntime ist die Basis von openwakeword, piper und kokoro. Unter Python
+# bis 3.13 bleibt es bei 1.20.1: 1.31+ beendete sich auf manchen (Windows-)CPUs
+# beim Import mit einem Access Violation. Fuer Python 3.14 (z.B. Nobara 44)
+# gibt es keine 1.20.1-Wheels mehr - dort die aktuelle Version.
+onnxruntime==1.20.1 ; python_version < "3.14"
+onnxruntime>=1.24 ; python_version >= "3.14"
 
-# Windows-APIs, Fenster-/Hardware-Zugriff
-pywin32>=306
-comtypes>=1.2
+# Bildschirm-Aufnahme (DXGI). Nur Windows - Linux nutzt spectacle/grim/mss.
+dxcam>=0.0.5 ; sys_platform == "win32"
+# Fensterzugriff (nur Windows; Linux: KWin/xdotool/wmctrl via platform_compat)
+PyGetWindow>=0.0.9 ; sys_platform == "win32"
+# pyperclip braucht unter Linux ein Clipboard-Werkzeug (wl-clipboard/xclip);
+# platform_compat faellt automatisch darauf zurueck.
+pyperclip>=1.8
+
+# --- Windows-APIs (Fenster, Hardware, Audio, UI-Automation) --------------
+pycaw>=20240210 ; sys_platform == "win32"
+winsdk>=1.0.0b10 ; sys_platform == "win32"
+pywin32>=306 ; sys_platform == "win32"
+comtypes>=1.2 ; sys_platform == "win32"
+uiautomation>=2.0 ; sys_platform == "win32"
+
+# NVIDIA-Sensoren: gleiche Bibliothek auf beiden Plattformen (pynvml).
 nvidia-ml-py>=12.0
-uiautomation>=2.0
 pillow-heif>=0.20
 cryptography>=42
 
 # Zusatz-Sprachausgabe
 edge-tts>=7.0
+attrs>=23.1
 # ffmpeg (MP3->WAV fuer Edge TTS + Tonhoehen-Anpassung), ohne Systeminstallation
 imageio-ffmpeg>=0.5
 # Kokoro-TTS (deutsche Community-Stimme "Martin", offline ueber onnxruntime)
-kokoro-onnx>=0.6
+# kokoro-onnx laeuft nur bis Python 3.13; unter 3.14 bleibt Piper/Edge aktiv.
+kokoro-onnx>=0.6 ; python_version < "3.14"
 
 # Web-/Telegram-Bridge
 flask>=3.0
@@ -60,7 +82,7 @@ websockets>=12.0
 nvidia-cublas-cu12>=12.4
 nvidia-cudnn-cu12>=9.0
 
-# Test-Entwicklung (Job 11: pytest als dauerhafte Entwicklungsabhaengigkeit)
+# Test-Entwicklung (pytest als dauerhafte Entwicklungsabhaengigkeit)
 pytest>=8.0
 
 # Google Keep (inoffizieller Client; Keep hat fuer Privatkonten keine API)

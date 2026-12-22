@@ -2,7 +2,15 @@
 
 [![GitHub Release](https://img.shields.io/github/v/release/OctoFiles/jarvis?label=Release)](https://github.com/OctoFiles/jarvis/releases)
 
-Jarvis ist eine **kostenlose, lokale** Windows-Desktop-App, die deinen PC per
+> **Schnell installieren:** Fertige App herunterladen, LM Studio starten, loslegen –
+> die einfache Anleitung für Windows und Linux steht in **[INSTALL.md](INSTALL.md)**.
+>
+> **Linux (Nobara/Fedora, CachyOS/Arch):** Jarvis läuft auch unter Linux -
+> `./setup_linux.sh` und `./run_jarvis.sh`, Details und die
+> Plattform-Unterschiede (PipeWire, MPRIS, KWin, Tesseract, Wayland-Grenzen)
+> stehen in **[README_LINUX.md](README_LINUX.md)**.
+
+Jarvis ist eine **kostenlose, lokale** Desktop-App (Windows und Linux), die deinen PC per
 Sprache und Text steuert. Im Auslieferungszustand ist **kein API-Key enthalten**;
 Jarvis läuft standardmäßig lokal. Für den optionalen Cloud-/API-Modus trägt
 jeder Nutzer seinen eigenen Key in den Einstellungen ein:
@@ -231,7 +239,7 @@ sondern erst wieder nach dem Cooldown bzw. wenn der Wert deutlich fällt.
 - „Öffne Chrome.“
 - „Öffne Discord.“
 - „Öffne Rechner.“ (auch Store-/System-Apps)
-- „Spiele das neueste Video von DrBenz ab.“ → nimmt wirklich den neuesten Upload
+- „Spiele das neueste Video von <Kanalname> ab.“ → nimmt wirklich den neuesten Upload
 - „Öffne WhatsApp.“ (versteht auch „Watsapp“/„Wasap“)
 - „Spiele Shape of You auf Spotify.“
 - „Schließe Notepad.“
@@ -356,7 +364,7 @@ Mit `web_enabled: true` startet die mobile Oberfläche automatisch mit Jarvis:
 https://<PC-IP>:8537
 ```
 
-Beispiel: `https://192.168.178.122:8537` im WLAN oder die Tailscale-IP des PCs.
+Beispiel: `https://192.168.1.20:8537` im WLAN oder die Tailscale-IP des PCs.
 Daneben läuft ein HTTP-Fallback auf Port `8538`.
 
 Das Zertifikat ist selbstsigniert. Beim ersten Aufruf im Browser die Warnung
@@ -561,8 +569,8 @@ Platz und beim ersten Start Internet.
 ### Schritt 1 – Die ZIP-Datei herunterladen
 
 1. <https://github.com/OctoFiles/jarvis/releases> öffnen.
-2. Beim obersten Release (z. B. `v0.1.6`) unter **Assets** auf
-   **`Jarvis-v0.1.6-windows-x64.zip`** klicken.
+2. Beim obersten Release unter **Assets** auf
+   **`Jarvis-v…-windows-x64.zip`** klicken (die Datei mit `windows-x64` im Namen).
 3. **Nicht** „Source code (zip)“ nehmen – das ist nur der Quellcode ohne fertige App.
 
 Die Datei ist ca. 1,7 GB groß (Spracherkennung, Stimmen und CUDA-Bibliotheken
@@ -640,7 +648,7 @@ starten, dann z. B. „Was steht auf meinem Bildschirm?“.
    **Speichern**, Jarvis neu starten (Fenster schließen, `Jarvis.exe` erneut starten).
 2. Fragt die Windows-Firewall: **Zugriff zulassen** (private Netze genügen).
 3. Im gleichen WLAN im Handy-Browser: `http://<PC-IP>:8537`
-   (PC-IP über `ipconfig` herausfinden, z. B. `192.168.178.20`).
+   (PC-IP über `ipconfig` herausfinden, z. B. `192.168.1.20`).
 4. Von unterwegs: [Tailscale](https://tailscale.com) auf PC und Handy
    installieren, dann `http://<Tailscale-IP>:8537`.
 5. **Dringend:** in denselben Einstellungen unter **„Web Password“** ein

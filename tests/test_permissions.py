@@ -129,7 +129,24 @@ T2 = Tool(name="__probe_t2__", description="d", parameters={},
 T3 = Tool(name="__probe_t3__", description="d", parameters={},
           required=[], func=lambda: (True, "ok"), tier=TIER_DESTRUCTIVE)
 
-regp = ToolRegistry(Settings())
+# Standard (Nutzerwunsch 19.12.2026): keine Rueckfrage, volle Rechte fuer
+# alle bekannten Quellen inklusive Handy/Web.
+assert Settings().require_confirmation is False
+assert Settings().remote_web_max_tier == 3
+assert Settings().remote_telegram_max_tier == 3
+assert Settings().remote_satellite_max_tier == 3
+regp_default = ToolRegistry(Settings())
+for p in (T1, T2, T3):
+    regp_default._add(p)
+for quelle in ("gui", "call", "web", "telegram", "satellite"):
+    for probe in (T1, T2, T3):
+        ok, msg = regp_default.execute(probe.name, {}, source=quelle)
+        assert ok, (quelle, probe.name, msg)
+
+# Fuer die Bestaetigungspruefung den Schalter ausdruecklich einschalten.
+_confirm_on = Settings()
+_confirm_on.require_confirmation = True
+regp = ToolRegistry(_confirm_on)
 for p in (T1, T2, T3):
     regp._add(p)
 
@@ -149,34 +166,47 @@ assert not ok and "Stufe 3" in msg, (ok, msg)
 ok, msg = regp.execute("__probe_t3__", {}, source="gui", confirm_approved=True)
 assert ok, msg
 
-# -- Web/Telegram/Satellit Standard: nur lesen ---------------------------
+# -- Web/Telegram/Satellit: volle Rechte (Nutzerwunsch 19.12.2026) -------
+# Alle bekannten Quellen duerfen alle Stufen. Stufe 2/3 fragen bei aktivem
+# 'Vor Aktionen nachfragen' noch nach; direkte Steuerungstools nie.
 for quelle in ("web", "telegram", "satellite"):
     ok, msg = regp.execute("__probe_t1__", {}, source=quelle)
     assert ok, (quelle, msg)
-    # Tier 2: ohne Bestaetigung verweigert; mit Bestaetigung verweigert,
-    # weil Standardschwelle = 1 (Auftraggeber: nur nach [Konfig?]Freigabe).
     ok, msg = regp.execute("__probe_t2__", {}, source=quelle)
-    assert not ok, (quelle, msg)
+    assert not ok and "Bestaetigung" in msg, (quelle, msg)
     ok, msg = regp.execute("__probe_t2__", {}, source=quelle,
                            confirm_approved=True)
-    assert not ok and ("deaktiviert" in msg or "Bestaetigung" in msg), (quelle, msg)
-    # Tier 3: NIEMAL es ist remote - unabhaengig von jedem Flag.
-    ok, msg = regp.execute("__probe_t3__", {}, source=quelle, confirm_approved=True)
-    assert not ok and "nie" in msg, (quelle, msg)
+    assert ok, (quelle, msg)
+    ok, msg = regp.execute("__probe_t3__", {}, source=quelle,
+                           confirm_approved=True)
+    assert ok, (quelle, msg)
 
-# -- Entfernte Quelle bei ausdruecklich erhoehter Schwelle (Tier 2) ------
+# -- remote_-Hoechststufe wirkt als harte Grenze (Bestaetigung hebt sie nicht auf) --
 s2 = Settings()
-s2.remote_web_max_tier = 2
+s2.require_confirmation = True
+s2.remote_web_max_tier = 1
 regw = ToolRegistry(s2)
 for p in (T1, T2, T3):
     regw._add(p)
 ok, msg = regw.execute("__probe_t2__", {}, source="web")
-assert not ok and "Bestaetigung" in msg, (ok, msg)
+assert not ok and "gesperrt" in msg, (ok, msg)
 ok, msg = regw.execute("__probe_t2__", {}, source="web", confirm_approved=True)
-assert ok, (ok, msg)
-# satellite bleibt bei 1 -> auch mit approved verweigert
+assert not ok and "gesperrt" in msg, (ok, msg)
 ok, msg = regw.execute("__probe_t2__", {}, source="satellite", confirm_approved=True)
-assert not ok, (ok, msg)
+assert ok, (ok, msg)
+ok, msg = regw.execute("__probe_t3__", {}, source="web", confirm_approved=True)
+assert not ok and "gesperrt" in msg, (ok, msg)
+
+s3b = Settings()
+s3b.require_confirmation = False
+s3b.remote_web_max_tier = 3
+reg3b = ToolRegistry(s3b)
+for p in (T1, T2, T3):
+    reg3b._add(p)
+ok, msg = reg3b.execute("__probe_t3__", {}, source="web")
+assert ok, (ok, msg)
+ok, msg = reg3b.execute("__probe_t3__", {}, source="telegram")
+assert ok, (ok, msg)
 
 # -- Verschachtelte Aufrufe erben die Quelle (Preset-Umgehung dicht) ------
 child = Tool(name="__probe_child2__", description="d", parameters={},
@@ -196,7 +226,9 @@ ok, msg = regw.execute("__probe_parent__", {}, source="web")
 assert not ok, msg  # web: inneres Tier 2 erbt Quelle "web" -> verweigert
 
 # -- requires_confirmation (Agent-Helfer) --------------------------------
-regc = ToolRegistry(Settings())
+_confirm_on_c = Settings()
+_confirm_on_c.require_confirmation = True
+regc = ToolRegistry(_confirm_on_c)
 assert regc.requires_confirmation("set_setting", {"key": "require_confirmation", "value": "false"}, "gui") is True
 # Tier 2 ohne risky-Flag: lokal frei (Bestandsverhalten), remote immer fragen
 assert regc.requires_confirmation("set_brightness", {"level": 50}, "gui") is False
@@ -211,7 +243,9 @@ assert regc.requires_confirmation("read_file", {"path": "x.txt"}, "web") is Fals
 # ---------------------------------------------------------------------------
 AUDIT_PATH = os.path.join(data_dir(), AUDIT_LOG_FILENAME)
 
-audit_registry = ToolRegistry(Settings())
+_audit_settings = Settings()
+_audit_settings.require_confirmation = True
+audit_registry = ToolRegistry(_audit_settings)
 audit_registry._add(T1)
 audit_registry._add(T2)
 audit_registry._add(T3)
@@ -344,9 +378,9 @@ assert not ok and "nicht als bestaetigt" in msg, (ok, msg)
 assert flaky_n["n"] == 3, f"Retry nicht begrenzt ausgefuehrt: {flaky_n['n']}"
 
 print("ALL PERMISSION TESTS OK - enforcement: "
-      "unknown->deny(T>=2), gui ok(T2)/confirm-only(T3), "
-      "remote default deny(T2,T3), raised cap web T2 only with explicit per-action confirmation, "
-      "source inheritance closes preset bypass")
+      "unknown->deny(T>=2), known sources default full rights (web tier default 3), "
+      "remote_*_max_tier enforceable, confirmation toggle works, "
+      "direct input/control tools never ask, source inheritance closes preset bypass")
 print("ALL AUDIT/VERIFY TESTS OK - actions.log JSONL: started/ok/failed/denied, redaction, verify-hook, rotation")
 print("ALL SCREEN-VERIFY TESTS OK - opt-in open_app/type_text, states ok/fehler/nicht_erkennbar/nicht_verifizierbar, bounded retries")
 

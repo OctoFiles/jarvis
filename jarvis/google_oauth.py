@@ -297,7 +297,9 @@ def _login_loopback(scopes: list, timeout: float = 300.0):
         opened = bool(webbrowser.open(url))
         if not opened:
             try:
-                os.startfile(url)  # Windows
+                from jarvis.utils import platform_compat
+
+                platform_compat.open_uri(url)
                 opened = True
             except Exception:
                 opened = False
