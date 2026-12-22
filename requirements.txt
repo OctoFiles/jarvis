@@ -85,6 +85,9 @@ nvidia-cudnn-cu12>=9.0
 # Test-Entwicklung (pytest als dauerhafte Entwicklungsabhaengigkeit)
 pytest>=8.0
 
+# Release-Build: baut die eigenstaendige App (build_exe.bat / CI)
+pyinstaller>=6.0
+
 # Google Keep (inoffizieller Client; Keep hat fuer Privatkonten keine API)
 gkeepapi>=0.17
 gpsoauth>=1.0
